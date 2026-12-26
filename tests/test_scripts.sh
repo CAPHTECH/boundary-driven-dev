@@ -473,6 +473,194 @@ else
   skip "T20 bodd.toml [gates] forbid (codegraphen not installed)"
 fi
 
+# ---------------------------------------------------------------------------
+# Multi-language & custom command tests (T21-T25)
+# ---------------------------------------------------------------------------
+# T21: Python preset via bodd.toml (pass on exit 0; reject exit 5 as 0-test run)
+PY_WS="${TMP}/py-ws"
+mkdir -p "${PY_WS}/src/features/calc" "${PY_WS}/tests/features/calc"
+echo "# spec" > "${PY_WS}/src/features/calc/spec.py"
+echo "# conformance" > "${PY_WS}/src/features/calc/conformance.py"
+echo "# impl" > "${PY_WS}/src/features/calc/impl.py"
+echo "# test" > "${PY_WS}/tests/features/calc/test_impl.py"
+cat <<'EOF' > "${PY_WS}/bodd.toml"
+lang = "python"
+
+[boundary]
+spec_paths = [
+  "src/**/spec.py",
+  "src/**/conformance.py",
+  "tests/**/test_*.py",
+]
+
+[gates]
+skip_codegraph = true
+EOF
+git_init_commit "$PY_WS"
+
+PY_FAKE_BIN="${TMP}/py-fake-bin"
+mkdir -p "$PY_FAKE_BIN"
+cat <<'EOF' > "${PY_FAKE_BIN}/ruff"
+#!/usr/bin/env bash
+exit 0
+EOF
+cat <<'EOF' > "${PY_FAKE_BIN}/pyright"
+#!/usr/bin/env bash
+exit 0
+EOF
+cat <<'EOF' > "${PY_FAKE_BIN}/pytest"
+#!/usr/bin/env bash
+if [ "${FAKE_PYTEST_RC:-0}" -eq 5 ]; then
+  echo "collected 0 items"
+  exit 5
+fi
+echo "1 passed"
+exit 0
+EOF
+chmod +x "${PY_FAKE_BIN}/ruff" "${PY_FAKE_BIN}/pyright" "${PY_FAKE_BIN}/pytest"
+
+run_capture "$OUT" bash -c "cd '${PY_WS}' && PATH='${PY_FAKE_BIN}:${PATH}' '${VERIFY}'"
+T21_PASS_RC=$LAST_RC
+run_capture "$OUT" bash -c "cd '${PY_WS}' && PATH='${PY_FAKE_BIN}:${PATH}' FAKE_PYTEST_RC=5 '${VERIFY}'"
+T21_ZERO_RC=$LAST_RC
+T21_ZERO_OUT=$(cat "$OUT")
+if [ "$T21_PASS_RC" -eq 0 ] && [ "$T21_ZERO_RC" -ne 0 ] && printf '%s' "$T21_ZERO_OUT" | grep -q "\[VERIFICATION_FAILURE\]" && printf '%s' "$T21_ZERO_OUT" | grep -q "0 tests were executed"; then
+  pass "T21 Python preset pass and exit-5 0-test rejection"
+else
+  fail "T21 Python preset pass and exit-5 0-test rejection" "pass_rc=${T21_PASS_RC} zero_rc=${T21_ZERO_RC} out=${T21_ZERO_OUT}"
+fi
+
+# T22: Go preset via bodd.toml (pass with --- PASS:; reject 0 tests)
+GO_WS="${TMP}/go-ws"
+mkdir -p "${GO_WS}/pkg/calc/spec" "${GO_WS}/pkg/calc/impl"
+printf 'package spec\n' > "${GO_WS}/pkg/calc/spec/spec.go"
+printf 'package demo\n' > "${GO_WS}/pkg/calc/impl/impl.go"
+printf 'package demo_test\n' > "${GO_WS}/pkg/calc/impl/conformance_test.go"
+cat <<'EOF' > "${GO_WS}/bodd.toml"
+lang = "go"
+
+[boundary]
+spec_paths = [
+  "pkg/*/spec/",
+  "pkg/*/impl/*_test.go",
+]
+
+[gates]
+skip_codegraph = true
+EOF
+git_init_commit "$GO_WS"
+
+GO_FAKE_BIN="${TMP}/go-fake-bin"
+mkdir -p "$GO_FAKE_BIN"
+cat <<'EOF' > "${GO_FAKE_BIN}/go"
+#!/usr/bin/env bash
+if [ "${1:-}" = "vet" ]; then
+  echo "fake go vet ok"
+  exit 0
+fi
+if [ "${1:-}" = "test" ]; then
+  if [ "${FAKE_GO_ZERO:-0}" = "1" ]; then
+    echo "?   example.com/pkg/calc/impl [no test files]"
+    exit 0
+  fi
+  echo "=== RUN   TestBasic"
+  echo "--- PASS: TestBasic (0.00s)"
+  echo "PASS"
+  exit 0
+fi
+exit 2
+EOF
+chmod +x "${GO_FAKE_BIN}/go"
+
+run_capture "$OUT" bash -c "cd '${GO_WS}' && PATH='${GO_FAKE_BIN}:${PATH}' '${VERIFY}'"
+T22_PASS_RC=$LAST_RC
+T22_PASS_OUT=$(cat "$OUT")
+run_capture "$OUT" bash -c "cd '${GO_WS}' && PATH='${GO_FAKE_BIN}:${PATH}' FAKE_GO_ZERO=1 '${VERIFY}'"
+T22_ZERO_RC=$LAST_RC
+T22_ZERO_OUT=$(cat "$OUT")
+if [ "$T22_PASS_RC" -eq 0 ] && printf '%s' "$T22_PASS_OUT" | grep -q "Verified total passed tests: 1" \
+  && [ "$T22_ZERO_RC" -ne 0 ] && printf '%s' "$T22_ZERO_OUT" | grep -q "\[VERIFICATION_FAILURE\]" \
+  && printf '%s' "$T22_ZERO_OUT" | grep -q "0 tests were executed"; then
+  pass "T22 Go preset pass and 0-test rejection"
+else
+  fail "T22 Go preset pass and 0-test rejection" "pass_rc=${T22_PASS_RC} zero_rc=${T22_ZERO_RC} out=${T22_ZERO_OUT}"
+fi
+
+# T23: custom mode via bodd.toml ([commands] lint & test; error when test omitted)
+CUSTOM_WS="${TMP}/custom-ws"
+mkdir -p "${CUSTOM_WS}/spec" "${CUSTOM_WS}/impl"
+echo "contract" > "${CUSTOM_WS}/spec/contract.txt"
+echo "impl" > "${CUSTOM_WS}/impl/main.swift"
+cat <<'EOF' > "${CUSTOM_WS}/bodd.toml"
+lang = "custom"
+
+[boundary]
+spec_paths = ["spec/"]
+
+[commands]
+lint = "echo custom-lint-ok"
+test = "echo custom-test-ok"
+
+[gates]
+skip_codegraph = true
+EOF
+git_init_commit "$CUSTOM_WS"
+
+run_capture "$OUT" bash -c "cd '${CUSTOM_WS}' && '${VERIFY}'"
+T23_PASS_RC=$LAST_RC
+T23_PASS_OUT=$(cat "$OUT")
+
+cat <<'EOF' > "${CUSTOM_WS}/bodd.toml"
+lang = "custom"
+
+[boundary]
+spec_paths = ["spec/"]
+
+[gates]
+skip_codegraph = true
+EOF
+run_capture "$OUT" bash -c "cd '${CUSTOM_WS}' && '${VERIFY}'"
+T23_MISS_RC=$LAST_RC
+T23_MISS_OUT=$(cat "$OUT")
+if [ "$T23_PASS_RC" -eq 0 ] && printf '%s' "$T23_PASS_OUT" | grep -q "custom-lint-ok" && printf '%s' "$T23_PASS_OUT" | grep -q "custom-test-ok" \
+  && [ "$T23_MISS_RC" -ne 0 ] && printf '%s' "$T23_MISS_OUT" | grep -q "\[ENV_ERROR\]" && printf '%s' "$T23_MISS_OUT" | grep -q "requires \[commands\] test"; then
+  pass "T23 custom mode commands and missing-test ENV_ERROR"
+else
+  fail "T23 custom mode commands and missing-test ENV_ERROR" "pass_rc=${T23_PASS_RC} miss_rc=${T23_MISS_RC} miss_out=${T23_MISS_OUT}"
+fi
+
+# T24: reset_impl.sh supports .py and .go (preserving Go package line)
+run_capture "$OUT" "$RESET" "${PY_WS}/src/features/calc/impl.py"
+T24_PY_RC=$LAST_RC
+run_capture "$OUT" "$RESET" "${GO_WS}/pkg/calc/impl/impl.go"
+T24_GO_RC=$LAST_RC
+if [ "$T24_PY_RC" -eq 0 ] && grep -q 'NotImplementedError("TODO: REGENERATE_FROM_SPEC")' "${PY_WS}/src/features/calc/impl.py" \
+  && [ "$T24_GO_RC" -eq 0 ] && grep -q '^package demo$' "${GO_WS}/pkg/calc/impl/impl.go" && grep -q 'REGENERATION TARGET' "${GO_WS}/pkg/calc/impl/impl.go"; then
+  pass "T24 reset_impl.sh resets .py and .go (preserves package)"
+else
+  fail "T24 reset_impl.sh resets .py and .go" "py_rc=${T24_PY_RC} go_rc=${T24_GO_RC}"
+fi
+
+# T25: reset_impl.sh protects Python/Go/generic spec & test naming patterns
+GUARD_WS="${TMP}/guard-ws"
+mkdir -p "${GUARD_WS}/spec" "${GUARD_WS}/pkg"
+echo "# test" > "${GUARD_WS}/pkg/test_calc.py"
+echo "package pkg" > "${GUARD_WS}/pkg/calc_test.go"
+echo "# spec" > "${GUARD_WS}/spec/contract.py"
+git_init_commit "$GUARD_WS"
+
+run_capture "$OUT" "$RESET" "${GUARD_WS}/pkg/test_calc.py"
+T25_PY_TEST_RC=$LAST_RC
+run_capture "$OUT" "$RESET" "${GUARD_WS}/pkg/calc_test.go"
+T25_GO_TEST_RC=$LAST_RC
+run_capture "$OUT" "$RESET" "${GUARD_WS}/spec/contract.py"
+T25_SPEC_DIR_RC=$LAST_RC
+if [ "$T25_PY_TEST_RC" -ne 0 ] && [ "$T25_GO_TEST_RC" -ne 0 ] && [ "$T25_SPEC_DIR_RC" -ne 0 ]; then
+  pass "T25 reset_impl.sh guards test_*.py, *_test.go, and spec/"
+else
+  fail "T25 reset_impl.sh guards test_*.py, *_test.go, and spec/" "py=${T25_PY_TEST_RC} go=${T25_GO_TEST_RC} spec=${T25_SPEC_DIR_RC}"
+fi
+
 echo "----------------------------------------"
 printf 'Summary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

@@ -97,15 +97,17 @@ cd <project-root>
 # Or point to a manifest explicitly
 <skill-dir>/scripts/verify_boundary.sh --manifest path/to/bodd.toml
 
-# Without bodd.toml — Rust (boundary integrity + clippy + 0-test guard + optional codegraphen gate)
+# Without bodd.toml — language presets: rust, ts, python, go
 cd <project-root>
 <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
-
-# Without bodd.toml — TypeScript
-cd <project-root>
 <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
+<skill-dir>/scripts/verify_boundary.sh python "src/**/spec.py" "src/**/conformance.py" "tests/**/test_*.py"
+<skill-dir>/scripts/verify_boundary.sh go "pkg/*/spec/" "pkg/*/impl/*_test.go"
+
+# Any other language: set lang = "custom" with [commands] lint / test in bodd.toml
 
 # Reset an implementation file to an empty Hole stub for regeneration
+# (supports common extensions: rs, ts/tsx, js/jsx/mjs/cjs, py, go, java, kt/kts, swift, cs, c/cpp, zig, dart, scala, rb, ex/exs)
 # (protects spec / conformance / tests AND any paths listed in bodd.toml [boundary] spec_paths)
 <skill-dir>/scripts/reset_impl.sh crates/coupon-impl/src/lib.rs
 ```
@@ -155,6 +157,8 @@ Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guar
 | [skills/boundary-driven-dev/references/verification-ladder.md](./skills/boundary-driven-dev/references/verification-ladder.md) | 5-rung Verification Ladder (types to Chaos Regeneration CI) |
 | [skills/boundary-driven-dev/references/rust-conformance.md](./skills/boundary-driven-dev/references/rust-conformance.md) | Rust workspace layout and persistent `tests/conformance.rs` pattern |
 | [skills/boundary-driven-dev/references/ts-conformance.md](./skills/boundary-driven-dev/references/ts-conformance.md) | TypeScript / Vitest layout pattern |
+| [skills/boundary-driven-dev/references/python-conformance.md](./skills/boundary-driven-dev/references/python-conformance.md) | Python / pytest / `Protocol` layout pattern |
+| [skills/boundary-driven-dev/references/go-conformance.md](./skills/boundary-driven-dev/references/go-conformance.md) | Go / `go test` / `interface` layout pattern |
 | [skills/boundary-driven-dev/references/codegraphen-integration.md](./skills/boundary-driven-dev/references/codegraphen-integration.md) | `codegraphen` integration recipes and known caveats |
 | [skills/boundary-driven-dev/assets/bodd.toml.example](./skills/boundary-driven-dev/assets/bodd.toml.example) | Example declarative `bodd.toml` manifest |
 | [skills/boundary-driven-dev/scripts/verify_boundary.sh](./skills/boundary-driven-dev/scripts/verify_boundary.sh) | Phase B verification gate (manifest, boundary integrity, lint, tests, `codegraphen`) |

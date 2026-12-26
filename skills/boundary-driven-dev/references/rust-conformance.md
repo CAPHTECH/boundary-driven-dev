@@ -61,6 +61,40 @@ pub fn contract_overflow_guard<C: Calculator>(calc: &C) {
 }
 ```
 
+## Injected Fake Ports (Avoiding HRTB Lifetime Errors)
+When a conformance factory accepts an injected Fake Port, prefer an **owned, `Clone` handle backed by `Rc<Cell<_>>` / `Rc<RefCell<_>>`** over a borrowed reference (`&FakeRepo`). Passing `DefaultService::new` to a bound like `F: Fn(FakeClock, &FakeRepo) -> S` fails to compile with ``implementation of `std::ops::Fn` is not general enough``; using an owned cloneable fake lets callers pass `DefaultService::new` directly and still assert recorded call counts afterward.
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+#[derive(Clone)]
+pub struct FakeRepo {
+    writes: Rc<Cell<u32>>,
+}
+
+impl FakeRepo {
+    pub fn new() -> Self {
+        Self { writes: Rc::new(Cell::new(0)) }
+    }
+
+    pub fn writes(&self) -> u32 {
+        self.writes.get()
+    }
+}
+
+pub fn contract_plan_is_read_only<S, F>(make: F)
+where
+    S: Service,
+    F: Fn(FakeClock, FakeRepo) -> S,
+{
+    let repo = FakeRepo::new();
+    let svc = make(FakeClock { now: 100 }, repo.clone());
+    let _ = svc.plan();
+    assert_eq!(repo.writes(), 0);
+}
+```
+
 ## `crates/<feature>-impl/src/lib.rs` (Phase A empty stub)
 ```rust
 use feature_spec::{Amount, Calculator, DomainError};
@@ -98,6 +132,10 @@ fn overflow_guard() {
 ## Verification Command (Phase B)
 Run from the target project root:
 ```bash
+# With bodd.toml at the project root
+cd <project-root> && <skill-dir>/scripts/verify_boundary.sh
+
+# Without bodd.toml (explicit globs)
 cd <project-root> && <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
 ```
 To combine this with forbidden call-path checks via `CODEGRAPH_FORBID`, see [codegraphen-integration.md](./codegraphen-integration.md).

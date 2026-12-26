@@ -24,11 +24,13 @@ You operate strictly in **Phase B (Implementer Mode)** of **Boundary-Driven Deve
 2. Write the target `impl` file(s) from scratch.
 3. Run the verification gate from the project root:
    - With `bodd.toml`: `<boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh`
-   - Without `bodd.toml`:
+   - Without `bodd.toml` (presets: `rust`, `ts`, `python`, `go`; use `bodd.toml` with `lang = "custom"` + `[commands]` for any other language):
      - Rust: `<boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"`
      - TS: `<boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"`
-   - If the helper script is unavailable, run equivalent strict checks (`git diff --exit-code` on spec paths, `cargo clippy -- -D warnings` + non-zero `cargo test`, or `npx tsc --noEmit` + `npx vitest run`).
-4. If `codegraphen` is available, inspect `codegraph_callees(include_unresolved: true)` on implementation entry points to catch Port-bypassing I/O or `unwrap`/`expect`/`panic!`.
+     - Python: `<boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh python "src/**/spec.py" "src/**/conformance.py" "tests/**/test_*.py"`
+     - Go: `<boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh go "pkg/*/spec/" "pkg/*/impl/*_test.go"`
+   - If the helper script is unavailable, run equivalent strict checks (`git diff --exit-code` on spec paths, strict lint/typecheck, and non-zero conformance tests).
+4. If `codegraphen` is available, check implementation entry points for Port-bypassing I/O or `unwrap`/`expect`/`panic!` via MCP `codegraph_callees(include_unresolved: true)` or CLI fallback `codegraphen callees "<impl_entry_cell_id>" --depth 3 --include-unresolved` (prefer CLI if MCP prompts time out in subagent/headless runs).
 5. On failure, fix only `impl` and re-run (max **3 attempts**). Then stop using the structured exit protocol below.
 
 ## Structured Exit Protocol (Stop, Don't Guess)

@@ -4,12 +4,17 @@ set -euo pipefail
 # Phase B (Implementation & Regeneration Mode) verification gate.
 # Run from the target project root directory.
 # Usage:
-#   <skill-dir>/scripts/verify_boundary.sh [--manifest <path>] [rust|ts] [spec_path_glob...]
+#   <skill-dir>/scripts/verify_boundary.sh [--manifest <path>] [rust|ts|python|go|custom] [spec_path_glob...]
 # Examples:
 #   <skill-dir>/scripts/verify_boundary.sh                                        # reads ./bodd.toml
 #   <skill-dir>/scripts/verify_boundary.sh --manifest path/to/bodd.toml
 #   <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
 #   <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
+#   <skill-dir>/scripts/verify_boundary.sh python "src/**/spec.py" "src/**/conformance.py" "tests/**/test_*.py"
+#   <skill-dir>/scripts/verify_boundary.sh go "pkg/spec/" "pkg/impl/*_test.go"
+#
+# In bodd.toml, [commands] lint and [commands] test override preset commands for any language
+# (and are used for lang = "custom").
 #
 # Environment variables:
 #   SKIP_CODEGRAPH=1|0      Explicitly skip (1) or force (0) Step [4/4] codegraphen gate
@@ -334,52 +339,182 @@ else
   echo "WARN: No spec path glob provided. Skipping git diff boundary check."
 fi
 
+MANIFEST_LINT_CMD=""
+MANIFEST_TEST_CMD=""
+if [ -n "$MANIFEST_PATH" ]; then
+  MANIFEST_LINT_CMD=$(toml_scalar "$MANIFEST_PATH" "commands" "lint")
+  MANIFEST_TEST_CMD=$(toml_scalar "$MANIFEST_PATH" "commands" "test")
+fi
+
 case "$LANG_MODE" in
   rust)
-    if ! command -v cargo >/dev/null 2>&1; then
-      echo "ERROR [ENV_ERROR]: cargo CLI not found in PATH." >&2
-      exit 1
+    if [ -n "$MANIFEST_LINT_CMD" ]; then
+      echo "==> [2/4] Running custom lint command..."
+      bash -c "$MANIFEST_LINT_CMD"
+    else
+      if ! command -v cargo >/dev/null 2>&1; then
+        echo "ERROR [ENV_ERROR]: cargo CLI not found in PATH." >&2
+        exit 1
+      fi
+      echo "==> [2/4] Running cargo clippy (strict)..."
+      cargo clippy --workspace --all-targets -- -D warnings
     fi
-    echo "==> [2/4] Running cargo clippy (strict)..."
-    cargo clippy --workspace --all-targets -- -D warnings
-    echo "==> [3/4] Running conformance & unit tests..."
-    TMP_TEST_OUT=$(mktemp)
-    trap 'rm -f "$TMP_TEST_OUT"' EXIT
-    set +e
-    cargo test --workspace 2>&1 | tee "$TMP_TEST_OUT"
-    TEST_RC="${PIPESTATUS[0]}"
-    set -e
-    if [ "$TEST_RC" -ne 0 ]; then
-      exit "$TEST_RC"
-    fi
-    TOTAL_PASSED=$(awk '
-      /test result: ok\./ {
-        for (i = 1; i <= NF; i++) {
-          if ($i == "passed;") {
-            sum += $(i - 1)
+    if [ -n "$MANIFEST_TEST_CMD" ]; then
+      echo "==> [3/4] Running custom test command..."
+      bash -c "$MANIFEST_TEST_CMD"
+    else
+      if ! command -v cargo >/dev/null 2>&1; then
+        echo "ERROR [ENV_ERROR]: cargo CLI not found in PATH." >&2
+        exit 1
+      fi
+      echo "==> [3/4] Running conformance & unit tests..."
+      TMP_TEST_OUT=$(mktemp)
+      trap 'rm -f "$TMP_TEST_OUT"' EXIT
+      set +e
+      cargo test --workspace 2>&1 | tee "$TMP_TEST_OUT"
+      TEST_RC="${PIPESTATUS[0]}"
+      set -e
+      if [ "$TEST_RC" -ne 0 ]; then
+        exit "$TEST_RC"
+      fi
+      TOTAL_PASSED=$(awk '
+        /test result: ok\./ {
+          for (i = 1; i <= NF; i++) {
+            if ($i == "passed;") {
+              sum += $(i - 1)
+            }
           }
         }
-      }
-      END { print sum + 0 }
-    ' "$TMP_TEST_OUT")
-    if [ "$TOTAL_PASSED" -eq 0 ]; then
-      echo "ERROR [VERIFICATION_FAILURE]: 0 tests were executed! Ensure conformance tests are wired in tests/conformance.rs." >&2
-      exit 1
+        END { print sum + 0 }
+      ' "$TMP_TEST_OUT")
+      if [ "$TOTAL_PASSED" -eq 0 ]; then
+        echo "ERROR [VERIFICATION_FAILURE]: 0 tests were executed! Ensure conformance tests are wired in tests/conformance.rs." >&2
+        exit 1
+      fi
+      echo "    Verified total passed tests: $TOTAL_PASSED"
     fi
-    echo "    Verified total passed tests: $TOTAL_PASSED"
     ;;
   ts)
-    if ! command -v npx >/dev/null 2>&1; then
-      echo "ERROR [ENV_ERROR]: npx CLI not found in PATH." >&2
+    if [ -n "$MANIFEST_LINT_CMD" ]; then
+      echo "==> [2/4] Running custom lint command..."
+      bash -c "$MANIFEST_LINT_CMD"
+    else
+      if ! command -v npx >/dev/null 2>&1; then
+        echo "ERROR [ENV_ERROR]: npx CLI not found in PATH." >&2
+        exit 1
+      fi
+      echo "==> [2/4] Running TypeScript typecheck..."
+      npx tsc --noEmit
+    fi
+    if [ -n "$MANIFEST_TEST_CMD" ]; then
+      echo "==> [3/4] Running custom test command..."
+      bash -c "$MANIFEST_TEST_CMD"
+    else
+      if ! command -v npx >/dev/null 2>&1; then
+        echo "ERROR [ENV_ERROR]: npx CLI not found in PATH." >&2
+        exit 1
+      fi
+      echo "==> [3/4] Running Vitest conformance tests..."
+      npx vitest run
+    fi
+    ;;
+  python)
+    if [ -n "$MANIFEST_LINT_CMD" ]; then
+      echo "==> [2/4] Running custom lint command..."
+      bash -c "$MANIFEST_LINT_CMD"
+    else
+      echo "==> [2/4] Running Python lint/typecheck..."
+      PY_CHECKED=0
+      if command -v ruff >/dev/null 2>&1; then
+        ruff check .
+        PY_CHECKED=1
+      fi
+      if command -v pyright >/dev/null 2>&1; then
+        pyright
+        PY_CHECKED=1
+      elif command -v mypy >/dev/null 2>&1; then
+        mypy .
+        PY_CHECKED=1
+      fi
+      if [ "$PY_CHECKED" -eq 0 ]; then
+        echo "    INFO: No Python linter/typechecker (ruff/pyright/mypy) found in PATH. Skipping lint step."
+      fi
+    fi
+    if [ -n "$MANIFEST_TEST_CMD" ]; then
+      echo "==> [3/4] Running custom test command..."
+      bash -c "$MANIFEST_TEST_CMD"
+    else
+      if ! command -v pytest >/dev/null 2>&1; then
+        echo "ERROR [ENV_ERROR]: pytest CLI not found in PATH." >&2
+        exit 1
+      fi
+      echo "==> [3/4] Running pytest conformance tests..."
+      set +e
+      pytest
+      TEST_RC=$?
+      set -e
+      if [ "$TEST_RC" -eq 5 ]; then
+        echo "ERROR [VERIFICATION_FAILURE]: 0 tests were executed (pytest collected 0 tests)!" >&2
+        exit 1
+      elif [ "$TEST_RC" -ne 0 ]; then
+        exit "$TEST_RC"
+      fi
+    fi
+    ;;
+  go)
+    if [ -n "$MANIFEST_LINT_CMD" ]; then
+      echo "==> [2/4] Running custom lint command..."
+      bash -c "$MANIFEST_LINT_CMD"
+    else
+      if ! command -v go >/dev/null 2>&1; then
+        echo "ERROR [ENV_ERROR]: go CLI not found in PATH." >&2
+        exit 1
+      fi
+      echo "==> [2/4] Running go vet..."
+      go vet ./...
+    fi
+    if [ -n "$MANIFEST_TEST_CMD" ]; then
+      echo "==> [3/4] Running custom test command..."
+      bash -c "$MANIFEST_TEST_CMD"
+    else
+      if ! command -v go >/dev/null 2>&1; then
+        echo "ERROR [ENV_ERROR]: go CLI not found in PATH." >&2
+        exit 1
+      fi
+      echo "==> [3/4] Running Go conformance & unit tests..."
+      TMP_TEST_OUT=$(mktemp)
+      trap 'rm -f "$TMP_TEST_OUT"' EXIT
+      set +e
+      go test -v ./... 2>&1 | tee "$TMP_TEST_OUT"
+      TEST_RC="${PIPESTATUS[0]}"
+      set -e
+      if [ "$TEST_RC" -ne 0 ]; then
+        exit "$TEST_RC"
+      fi
+      TOTAL_PASSED=$(grep -c '^--- PASS:' "$TMP_TEST_OUT" || true)
+      if [ "$TOTAL_PASSED" -eq 0 ]; then
+        echo "ERROR [VERIFICATION_FAILURE]: 0 tests were executed! Ensure conformance tests are wired in *_test.go." >&2
+        exit 1
+      fi
+      echo "    Verified total passed tests: $TOTAL_PASSED"
+    fi
+    ;;
+  custom)
+    if [ -n "$MANIFEST_LINT_CMD" ]; then
+      echo "==> [2/4] Running custom lint command..."
+      bash -c "$MANIFEST_LINT_CMD"
+    else
+      echo "    INFO: No [commands] lint configured in manifest. Skipping lint step."
+    fi
+    if [ -z "$MANIFEST_TEST_CMD" ]; then
+      echo "ERROR [ENV_ERROR]: lang='custom' requires [commands] test in bodd.toml." >&2
       exit 1
     fi
-    echo "==> [2/4] Running TypeScript typecheck..."
-    npx tsc --noEmit
-    echo "==> [3/4] Running Vitest conformance tests..."
-    npx vitest run
+    echo "==> [3/4] Running custom test command..."
+    bash -c "$MANIFEST_TEST_CMD"
     ;;
   *)
-    echo "ERROR [ENV_ERROR]: Unknown language mode '$LANG_MODE'. Use 'rust' or 'ts'." >&2
+    echo "ERROR [ENV_ERROR]: Unknown language mode '$LANG_MODE'. Use 'rust', 'ts', 'python', 'go', or 'custom'." >&2
     exit 1
     ;;
 esac

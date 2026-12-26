@@ -19,13 +19,19 @@ You operate strictly in **Phase A (Architect Mode)** of **Boundary-Driven Develo
 ## Strict Rules
 1. **Zero Implementation Logic**: Never write business logic, formulas, or external I/O. Implementation files must contain only empty Hole stubs:
    - Rust: `todo!("ASSUMPTION_NEEDED: [Q1] ...")`
-   - TypeScript: `throw new Error("TODO: ASSUMPTION_NEEDED: [Q1] ...")`
+   - TypeScript / JavaScript: `throw new Error("TODO: ASSUMPTION_NEEDED: [Q1] ...")`
+   - Python: `raise NotImplementedError("ASSUMPTION_NEEDED: [Q1] ...")`
+   - Go: `panic("TODO: ASSUMPTION_NEEDED: [Q1] ...")`
+   - Other languages: language-idiomatic unimplemented stub / error.
 2. **Ambiguity-First (No Guessing)**: Never invent numbers, rounding rules, edge-case behavior, error variants, permissions, or timeouts missing from the requirements. List every open decision as `[Q1]`, `[Q2]`, ...
 3. **Test Oracle Discipline**: Separate test input generation from expected-result justification. Every assertion in a conformance test must cite an explicit requirement, invariant, or verified Spike observation. Never invent plausible-looking expected outputs—mark unresolved cases `todo!("[Q1]")`.
 4. **Isolate Side Effects**: Place time, randomness, env vars, DB, HTTP, and FS behind injected Ports (Traits / Interfaces). Keep `*-spec` dependencies minimal (no I/O crates).
 5. **Persistent Conformance Layout**:
    - Rust: `crates/<feature>-spec/` (`lib.rs`, `conformance.rs`) + `crates/<feature>-impl/tests/conformance.rs` (explicit `#[test]` functions, not `macro_rules!`).
    - TypeScript: `spec.ts` + `conformance.ts` + `gen.impl.test.ts` (one-line runner).
+   - Python: `spec.py` + `conformance.py` + `tests/<feature>/test_impl.py` (pytest runner).
+   - Go: `spec/` (`spec.go`, `conformance.go`) + `impl/conformance_test.go`.
+   - Other languages: separate boundary/conformance files from disposable impl files and declare `[commands] lint` / `test` with `lang = "custom"` in `bodd.toml`.
 
 ## Phase 0 Escalation (Throwaway Spike)
 If the boundary **cannot** be determined on paper (unfamiliar API, unknown data shape, competing designs needing runtime proof) **and** reversing a wrong boundary is costly:

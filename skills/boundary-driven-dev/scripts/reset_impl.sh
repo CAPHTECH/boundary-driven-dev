@@ -149,12 +149,18 @@ else
 fi
 
 if [[ "$CHECK_PATH" == *-spec/* ]] \
+  || [[ "$CHECK_PATH" == spec/* ]] \
+  || [[ "$CHECK_PATH" == */spec/* ]] \
   || [[ "$CHECK_PATH" == *spec.* ]] \
+  || [[ "$CHECK_PATH" == *_spec.* ]] \
   || [[ "$CHECK_PATH" == *conformance* ]] \
   || [[ "$CHECK_PATH" == */tests/* ]] \
   || [[ "$CHECK_PATH" == tests/* ]] \
   || [[ "$CHECK_PATH" == *.test.* ]] \
-  || [[ "$CHECK_PATH" == *.spec.* ]]; then
+  || [[ "$CHECK_PATH" == *.spec.* ]] \
+  || [[ "$CHECK_PATH" == *_test.* ]] \
+  || [[ "$CHECK_PATH" == test_* ]] \
+  || [[ "$CHECK_PATH" == */test_* ]]; then
   echo "ERROR [BOUNDARY_VIOLATION]: Refusing to reset boundary/spec/test file: $CHECK_PATH" >&2
   exit 1
 fi
@@ -209,8 +215,60 @@ export {};
 throw new Error("TODO: REGENERATE_FROM_SPEC");
 EOF
     ;;
+  js|jsx|mjs|cjs)
+    cat <<'EOF' > "$ABS_TARGET"
+// REGENERATION TARGET (Phase B)
+// Keep this file isolated. Re-implement against the corresponding spec & conformance suite.
+export {};
+throw new Error("TODO: REGENERATE_FROM_SPEC");
+EOF
+    ;;
+  py)
+    cat <<'EOF' > "$ABS_TARGET"
+# REGENERATION TARGET (Phase B)
+# Keep this file isolated. Re-implement against the corresponding spec.py & conformance.py.
+raise NotImplementedError("TODO: REGENERATE_FROM_SPEC")
+EOF
+    ;;
+  go)
+    PKG_LINE=$(grep -m1 '^package[[:space:]]\+' "$ABS_TARGET" || true)
+    if [ -z "$PKG_LINE" ]; then
+      PKG_LINE="package impl"
+    fi
+    {
+      printf '%s\n\n' "$PKG_LINE"
+      cat <<'EOF'
+// REGENERATION TARGET (Phase B)
+// Keep this file isolated. Re-implement against the corresponding spec & conformance suite.
+EOF
+    } > "$ABS_TARGET"
+    ;;
+  java|kt|kts)
+    PKG_LINE=$(grep -m1 '^package[[:space:]]\+' "$ABS_TARGET" || true)
+    {
+      if [ -n "$PKG_LINE" ]; then
+        printf '%s\n\n' "$PKG_LINE"
+      fi
+      cat <<'EOF'
+// REGENERATION TARGET (Phase B)
+// Keep this file isolated. Re-implement against the corresponding spec & conformance suite.
+EOF
+    } > "$ABS_TARGET"
+    ;;
+  swift|cs|c|cc|cpp|cxx|zig|dart|scala)
+    cat <<'EOF' > "$ABS_TARGET"
+// REGENERATION TARGET (Phase B)
+// Keep this file isolated. Re-implement against the corresponding spec & conformance suite.
+EOF
+    ;;
+  rb|ex|exs)
+    cat <<'EOF' > "$ABS_TARGET"
+# REGENERATION TARGET (Phase B)
+# Keep this file isolated. Re-implement against the corresponding spec & conformance suite.
+EOF
+    ;;
   *)
-    echo "ERROR [ENV_ERROR]: Unsupported extension '.$EXT' (supported: rs, ts, tsx)" >&2
+    echo "ERROR [ENV_ERROR]: Unsupported extension '.$EXT' (supported: rs, ts, tsx, js, jsx, mjs, cjs, py, go, java, kt, kts, swift, cs, c, cc, cpp, cxx, zig, dart, scala, rb, ex, exs)" >&2
     exit 1
     ;;
 esac

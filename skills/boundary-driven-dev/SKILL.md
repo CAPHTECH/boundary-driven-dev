@@ -42,7 +42,7 @@ Execute **exactly one** mode below per session/turn. **Never mix Phase A and Pha
 | Mode | Triggers | Editable Scope | Read These References |
 | --- | --- | --- | --- |
 | **Phase 0 (Spike)** | Boundary cannot be known without running code AND wrong boundary is costly to reverse | Disposable `spike/<topic>` branch/worktree only | [spike-to-boundary.md](./references/spike-to-boundary.md) |
-| **Phase A (Architect)** | New feature design, brownfield boundary extraction, spec changes, resolving `SPEC_GAP` / `TEST_GAP` | `*-spec` (or `spec.*` / `conformance.*`), `bodd.toml`, and initial empty `*-impl` stub + persistent runner | [rust-conformance.md](./references/rust-conformance.md), [ts-conformance.md](./references/ts-conformance.md), [verification-ladder.md](./references/verification-ladder.md), [codegraphen-integration.md](./references/codegraphen-integration.md), [bodd.toml.example](./assets/bodd.toml.example) |
+| **Phase A (Architect)** | New feature design, brownfield boundary extraction, spec changes, resolving `SPEC_GAP` / `TEST_GAP` | `*-spec` (or `spec.*` / `conformance.*`), `bodd.toml`, and initial empty `*-impl` stub + persistent runner | [rust-conformance.md](./references/rust-conformance.md), [ts-conformance.md](./references/ts-conformance.md), [python-conformance.md](./references/python-conformance.md), [go-conformance.md](./references/go-conformance.md), [verification-ladder.md](./references/verification-ladder.md), [codegraphen-integration.md](./references/codegraphen-integration.md), [bodd.toml.example](./assets/bodd.toml.example) |
 | **Phase B (Implementer)** | Implementing, regenerating, or swapping algorithms in `impl` against frozen `spec` (**fresh session / subagent recommended**) | `*-impl/src/` (or `*.impl.ts`) only; `spec`, tests, and `bodd.toml` are strictly read-only | [verify_boundary.sh](./scripts/verify_boundary.sh), [reset_impl.sh](./scripts/reset_impl.sh), [codegraphen-integration.md](./references/codegraphen-integration.md) |
 
 > **Specialist Skills**: When installed alongside this skill, you may delegate Phase A to `bodd-architect` (high-reasoning model) and Phase B to `bodd-implementer` (fast/lower-cost model in a fresh context).
@@ -61,7 +61,7 @@ When a boundary cannot be designed on paper (unfamiliar API, unknown data shape,
 ## Phase A: Architect Mode (Boundary Design)
 
 ### Strict Rules
-1. **No Implementation**: Do not write business logic, formulas, or external I/O. Implementation files must contain only empty stubs: `todo!("ASSUMPTION_NEEDED: [Q1] ...")` or `throw new Error("TODO: ASSUMPTION_NEEDED: [Q1] ...")`.
+1. **No Implementation**: Do not write business logic, formulas, or external I/O. Implementation files must contain only empty stubs (e.g., `todo!("ASSUMPTION_NEEDED: [Q1] ...")`, `throw new Error("TODO: ASSUMPTION_NEEDED: [Q1] ...")`, `raise NotImplementedError("ASSUMPTION_NEEDED: [Q1] ...")`, or `panic("TODO: ASSUMPTION_NEEDED: [Q1] ...")`).
 2. **No Guessing**: Never invent numbers, rounding rules, error behaviors, permissions, or timeouts that are not explicitly specified in the requirements. List every one as `[Q1]`, `[Q2]`, ...
 3. **Test Oracle Discipline**: Separate test input generation from expected-result justification. Every assertion in a conformance test must trace back to an explicit requirement, invariant, or verified Spike observation. Never invent plausible expected outputs—leave unresolved cases as `todo!("[Q1]")`.
 4. **Isolate Side Effects**: Extract all external dependencies (time, randomness, environment variables, DB, HTTP, FS, etc.) behind Ports (Traits / Interfaces) and inject them.
@@ -114,12 +114,14 @@ Once every `[Q1]..` from Phase A is resolved and all `todo!()` placeholders are 
      ```bash
      cd <project-root> && <skill-dir>/scripts/verify_boundary.sh --manifest path/to/bodd.toml
      ```
-   - Without `bodd.toml` (explicit args):
+   - Without `bodd.toml` (explicit args — presets: `rust`, `ts`, `python`, `go`; use `lang = "custom"` + `[commands]` in `bodd.toml` for any other language):
      ```bash
      cd <project-root> && <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
      cd <project-root> && <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
+     cd <project-root> && <skill-dir>/scripts/verify_boundary.sh python "src/**/spec.py" "src/**/conformance.py" "tests/**/test_*.py"
+     cd <project-root> && <skill-dir>/scripts/verify_boundary.sh go "pkg/*/spec/" "pkg/*/impl/*_test.go"
      ```
-4. When `codegraphen` is available, run `codegraph_callees(include_unresolved: true)` on the implementation entry point to confirm no Port-bypassing I/O or `unwrap`/`expect`/`panic!` slipped in (see [codegraphen-integration.md](./references/codegraphen-integration.md)).
+4. When `codegraphen` is available, check the implementation entry point for Port-bypassing I/O or `unwrap`/`expect`/`panic!` via MCP `codegraph_callees(include_unresolved: true)` or CLI fallback `codegraphen callees "<impl_entry_cell_id>" --depth 3 --include-unresolved` (prefer CLI if MCP prompts time out in subagent/headless runs; see [codegraphen-integration.md](./references/codegraphen-integration.md)).
 5. On failure, fix only `impl` and re-run (up to 3 attempts). If the issue is not resolved within 3 attempts, or points to a problem in `spec`, tests, or environment, emit `SPEC_GAP`, `TEST_GAP`, or `ENV_ERROR` and stop.
 
 ### Output Format (On Completion)

@@ -1,7 +1,7 @@
 # Boundary-Driven Development (BoDD) manifest
 # Place at the target project root as bodd.toml and commit with the Phase A baseline.
 
-lang = "rust" # "rust" or "ts"
+lang = "rust" # "rust", "ts", "python", "go", or "custom"
 
 [boundary]
 # Read-only during Phase B; verified unmodified by verify_boundary.sh and protected by reset_impl.sh.
@@ -15,6 +15,12 @@ spec_paths = [
 impl_paths = [
   "crates/*-impl/src/",
 ]
+
+[commands]
+# Optional overrides for Step [2/4] (lint) and Step [3/4] (test).
+# Required ("test") when lang = "custom"; works for any language (Swift, Java, Kotlin, C#, Ruby, etc.).
+# lint = "golangci-lint run"
+# test = "swift test"
 
 [gates]
 # Optional codegraphen forbidden call paths ("from_sym=>target_sym").
