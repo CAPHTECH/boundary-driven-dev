@@ -2,6 +2,8 @@
 
 > **Persistent Boundaries, Disposable Implementations**
 
+**Docs & Walkthrough:** [English Site](https://caphtech.github.io/boundary-driven-dev/) | [Japanese Site](https://caphtech.github.io/boundary-driven-dev/ja/) | [Benchmarks & Mutation Audit](./docs/benchmarks.md)
+
 An Agent Skill for **Boundary-Driven Development (BoDD)** that prevents AI agents from silently filling in ambiguous requirements ("omniscient mode") by separating **persistent boundaries** (types, Ports, conformance tests) from **disposable implementations** that can be reset to an empty Hole stub and regenerated from scratch at any time.
 
 ## Core Pillars
@@ -199,6 +201,7 @@ Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guar
 | [skills/bodd-incident/SKILL.md](./skills/bodd-incident/SKILL.md) | Standalone incident-to-conformance specialist skill (triage, repro promotion, authority guard) |
 | [skills/bodd-implementer/SKILL.md](./skills/bodd-implementer/SKILL.md) | Standalone Phase B specialist skill (fresh-context zero-based implementation) |
 | [docs/philosophy.md](./docs/philosophy.md) | Design philosophy, empirical grounding, and limits of BoDD |
+| [docs/benchmarks.md](./docs/benchmarks.md) | Reproducible LOC ratios, 6-mutant audit, Chaos Regeneration drill, and caveats |
 | [skills/boundary-driven-dev/references/spike-to-boundary.md](./skills/boundary-driven-dev/references/spike-to-boundary.md) | Phase 0 throwaway Spike and mid-flight Abandon & Reset workflow |
 | [skills/boundary-driven-dev/references/verification-ladder.md](./skills/boundary-driven-dev/references/verification-ladder.md) | 5-rung Verification Ladder (types to Chaos Regeneration CI) |
 | [skills/boundary-driven-dev/references/mutation-gate.md](./skills/boundary-driven-dev/references/mutation-gate.md) | Mutation Gate guide (`cargo-mutants`, Stryker, `mutmut`, scripted auditing) |
@@ -216,4 +219,6 @@ Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guar
 | [examples/rust-coupon/](./examples/rust-coupon/README.md) | Rust workspace example with `codegraphen` forbid gate and `xiryu` workflow spec |
 | [examples/python-quota/](./examples/python-quota/README.md) | Pure stdlib Python example (`unittest`, `lang = "custom"`) |
 | [tests/test_scripts.sh](./tests/test_scripts.sh) | Script regression self-test suite (T1-T30: Rust / TS / `codegraphen` / guard / batch reset) |
+| [site/](./site/index.html) | Bilingual zero-build GitHub Pages site (`index.html`, `ja/index.html`, `assets/style.css`, `assets/stack.svg`) |
+| [.github/workflows/pages.yml](./.github/workflows/pages.yml) | GitHub Actions workflow deploying `site/` to GitHub Pages |
 | [LICENSE](./LICENSE) | MIT License |
