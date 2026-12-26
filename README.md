@@ -29,12 +29,14 @@ Once all `[Q1]..` from Phase A are resolved, lock the baseline with `git commit`
 
 ## Skills Included
 
-This repository ships three composable skills under `./skills/`:
+This repository ships five composable skills under `./skills/`:
 
 | Skill | Purpose | Recommended Model |
 | --- | --- | --- |
-| [`boundary-driven-dev`](./skills/boundary-driven-dev/SKILL.md) | Full BoDD workflow (Phase 0 / A / B routing, references, scripts, `bodd.toml.example`) | Any |
-| [`bodd-architect`](./skills/bodd-architect/SKILL.md) | Standalone Phase A specialist (boundary design, Oracle discipline, `[Q1]..`, `bodd.toml`) | High-reasoning model |
+| [`boundary-driven-dev`](./skills/boundary-driven-dev/SKILL.md) | Full BoDD workflow (Phase 0 / A / B routing, references, scripts, hooks, `bodd.toml.example`) | Any |
+| [`bodd-architect`](./skills/bodd-architect/SKILL.md) | Standalone Phase A specialist (greenfield boundary design, Oracle discipline, `[Q1]..`, `bodd.toml`) | High-reasoning model |
+| [`bodd-extract`](./skills/bodd-extract/SKILL.md) | Standalone brownfield extraction specialist (slice isolation, characterization tests, Ports, `bodd.toml`) | High-reasoning model |
+| [`bodd-incident`](./skills/bodd-incident/SKILL.md) | Standalone incident-to-conformance ops specialist (triage, repro promotion, authority guard, reset & regen) | Any / high-reasoning for triage |
 | [`bodd-implementer`](./skills/bodd-implementer/SKILL.md) | Standalone, ultra-lean Phase B specialist (fresh-context zero-based implementation) | Fast / lower-cost model (**model arbitrage**) |
 
 ---
@@ -48,6 +50,8 @@ npx skills add CAPHTECH/boundary-driven-dev
 
 # Or install an individual skill
 npx skills add CAPHTECH/boundary-driven-dev --skill bodd-architect
+npx skills add CAPHTECH/boundary-driven-dev --skill bodd-extract
+npx skills add CAPHTECH/boundary-driven-dev --skill bodd-incident
 npx skills add CAPHTECH/boundary-driven-dev --skill bodd-implementer
 ```
 
@@ -62,6 +66,8 @@ cd boundary-driven-dev
 # Antigravity (Global)
 ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.gemini/config/skills/boundary-driven-dev
 ln -sfn "$(pwd)/skills/bodd-architect" ~/.gemini/config/skills/bodd-architect
+ln -sfn "$(pwd)/skills/bodd-extract" ~/.gemini/config/skills/bodd-extract
+ln -sfn "$(pwd)/skills/bodd-incident" ~/.gemini/config/skills/bodd-incident
 ln -sfn "$(pwd)/skills/bodd-implementer" ~/.gemini/config/skills/bodd-implementer
 
 # Antigravity (Workspace-scoped)
@@ -70,16 +76,22 @@ ln -sfn "$(pwd)/skills/boundary-driven-dev" <project-root>/.agents/skills/bounda
 # Agent Skills (~/.agents/skills)
 ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.agents/skills/boundary-driven-dev
 ln -sfn "$(pwd)/skills/bodd-architect" ~/.agents/skills/bodd-architect
+ln -sfn "$(pwd)/skills/bodd-extract" ~/.agents/skills/bodd-extract
+ln -sfn "$(pwd)/skills/bodd-incident" ~/.agents/skills/bodd-incident
 ln -sfn "$(pwd)/skills/bodd-implementer" ~/.agents/skills/bodd-implementer
 
 # Claude Code
 ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.claude/skills/boundary-driven-dev
 ln -sfn "$(pwd)/skills/bodd-architect" ~/.claude/skills/bodd-architect
+ln -sfn "$(pwd)/skills/bodd-extract" ~/.claude/skills/bodd-extract
+ln -sfn "$(pwd)/skills/bodd-incident" ~/.claude/skills/bodd-incident
 ln -sfn "$(pwd)/skills/bodd-implementer" ~/.claude/skills/bodd-implementer
 
 # Codex
 ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.codex/skills/boundary-driven-dev
 ln -sfn "$(pwd)/skills/bodd-architect" ~/.codex/skills/bodd-architect
+ln -sfn "$(pwd)/skills/bodd-extract" ~/.codex/skills/bodd-extract
+ln -sfn "$(pwd)/skills/bodd-incident" ~/.codex/skills/bodd-incident
 ln -sfn "$(pwd)/skills/bodd-implementer" ~/.codex/skills/bodd-implementer
 ```
 
@@ -110,17 +122,38 @@ cd <project-root>
 # (supports common extensions: rs, ts/tsx, js/jsx/mjs/cjs, py, go, java, kt/kts, swift, cs, c/cpp, zig, dart, scala, rb, ex/exs)
 # (protects spec / conformance / tests AND any paths listed in bodd.toml [boundary] spec_paths)
 <skill-dir>/scripts/reset_impl.sh crates/coupon-impl/src/lib.rs
+
+# Batch-reset all volatile files listed under [volatile] impl_paths in bodd.toml
+<skill-dir>/scripts/reset_impl.sh --all
+<skill-dir>/scripts/reset_impl.sh --all --manifest path/to/bodd.toml
+
+# Optional Phase B Pre-Tool Write Guard (blocks edits to boundary files & bodd.toml with exit 2)
+# Example Claude Code hook config: skills/boundary-driven-dev/assets/hook-claude-code.json
+<skill-dir>/scripts/pre_tool_guard.sh crates/coupon-spec/src/lib.rs
+# Bypass during Phase A with BODD_PHASE=A (or BODD_GUARD_OFF=1)
 ```
 
-### Environment Variables (`verify_boundary.sh`)
+### Environment Variables (`verify_boundary.sh` & `pre_tool_guard.sh`)
 - `SKIP_CODEGRAPH=1|0`: Explicitly skip (`1`) or force (`0`) Step `[4/4]` (overrides `[gates] skip_codegraph` in `bodd.toml`; auto-skipped when `codegraphen` is not installed).
 - `CODEGRAPH_FORBID="from=>target;..."`: Check forbidden call paths with `codegraphen verify --include-possible --json` (merged with `[gates] forbid` in `bodd.toml`).
+- `BODD_PHASE=A` / `BODD_GUARD_OFF=1`: Bypass `pre_tool_guard.sh` enforcement (defaults to Phase B enforcement).
+
+---
+
+## Examples
+
+Working reference projects under [`./examples/`](./examples/):
+
+| Example | Language / Gates | What It Demonstrates |
+| --- | --- | --- |
+| [`examples/rust-coupon/`](./examples/rust-coupon/README.md) | Rust (`cargo` + `clippy` + `codegraphen` + `xiryu`) | Two-crate `coupon-spec` / `coupon-impl` workspace, `FakeCouponRepo`/`FakeClock`, 8 conformance tests, `[gates] forbid`, and declarative `spec/coupon_workflow.dsl` |
+| [`examples/python-quota/`](./examples/python-quota/README.md) | Python stdlib (`unittest`, `lang = "custom"`) | `Protocol` Ports, frozen dataclasses, `Ok`/`Err` union, Oracle-commented conformance checks, and zero-dependency `bodd.toml` verification |
 
 ---
 
 ## Verification Ladder
 
-Dial verification rigor to blast radius—from **Level 1** (static types & Ports) and **Level 2** (conformance + `codegraphen`) up through **Level 3** (property-based & mutation testing), **Level 4** (stateful Fake Ports & formal pre-verification), and **Level 5** (multi-boundary composition & Chaos Regeneration CI). See [verification-ladder.md](./skills/boundary-driven-dev/references/verification-ladder.md).
+Dial verification rigor to blast radius—from **Level 1** (static types & Ports) and **Level 2** (conformance + `codegraphen`) up through **Level 3** (property-based & mutation testing — see [mutation-gate.md](./skills/boundary-driven-dev/references/mutation-gate.md)), **Level 4** (stateful Fake Ports & formal pre-verification), and **Level 5** (multi-boundary composition & Chaos Regeneration CI). See [verification-ladder.md](./skills/boundary-driven-dev/references/verification-ladder.md).
 
 ---
 
@@ -152,7 +185,7 @@ See [skills/boundary-driven-dev/references/xiryu-integration.md](./skills/bounda
 ```bash
 ./tests/test_scripts.sh
 ```
-Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guards, and (when `codegraphen` is installed) `CODEGRAPH_FORBID` inside an isolated temporary directory.
+Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guards (including `--all`), `pre_tool_guard.sh` CLI/JSON enforcement (T26-T30), and (when `codegraphen` is installed) `CODEGRAPH_FORBID` inside an isolated temporary directory.
 
 ---
 
@@ -161,11 +194,14 @@ Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guar
 | Path | Purpose |
 | --- | --- |
 | [skills/boundary-driven-dev/SKILL.md](./skills/boundary-driven-dev/SKILL.md) | Core skill definition (Phase 0/A/B routing, rules, escape hatches, workflow) |
-| [skills/bodd-architect/SKILL.md](./skills/bodd-architect/SKILL.md) | Standalone Phase A specialist skill (boundary design, Oracle discipline) |
+| [skills/bodd-architect/SKILL.md](./skills/bodd-architect/SKILL.md) | Standalone Phase A specialist skill (greenfield boundary design, Oracle discipline) |
+| [skills/bodd-extract/SKILL.md](./skills/bodd-extract/SKILL.md) | Standalone brownfield extraction specialist skill (one slice, characterization tests, Ports) |
+| [skills/bodd-incident/SKILL.md](./skills/bodd-incident/SKILL.md) | Standalone incident-to-conformance specialist skill (triage, repro promotion, authority guard) |
 | [skills/bodd-implementer/SKILL.md](./skills/bodd-implementer/SKILL.md) | Standalone Phase B specialist skill (fresh-context zero-based implementation) |
 | [docs/philosophy.md](./docs/philosophy.md) | Design philosophy, empirical grounding, and limits of BoDD |
 | [skills/boundary-driven-dev/references/spike-to-boundary.md](./skills/boundary-driven-dev/references/spike-to-boundary.md) | Phase 0 throwaway Spike and mid-flight Abandon & Reset workflow |
 | [skills/boundary-driven-dev/references/verification-ladder.md](./skills/boundary-driven-dev/references/verification-ladder.md) | 5-rung Verification Ladder (types to Chaos Regeneration CI) |
+| [skills/boundary-driven-dev/references/mutation-gate.md](./skills/boundary-driven-dev/references/mutation-gate.md) | Mutation Gate guide (`cargo-mutants`, Stryker, `mutmut`, scripted auditing) |
 | [skills/boundary-driven-dev/references/rust-conformance.md](./skills/boundary-driven-dev/references/rust-conformance.md) | Rust workspace layout and persistent `tests/conformance.rs` pattern |
 | [skills/boundary-driven-dev/references/ts-conformance.md](./skills/boundary-driven-dev/references/ts-conformance.md) | TypeScript / Vitest layout pattern |
 | [skills/boundary-driven-dev/references/python-conformance.md](./skills/boundary-driven-dev/references/python-conformance.md) | Python / pytest / `Protocol` layout pattern |
@@ -173,7 +209,11 @@ Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guar
 | [skills/boundary-driven-dev/references/codegraphen-integration.md](./skills/boundary-driven-dev/references/codegraphen-integration.md) | `codegraphen` integration recipes and known caveats |
 | [skills/boundary-driven-dev/references/xiryu-integration.md](./skills/boundary-driven-dev/references/xiryu-integration.md) | Optional `xiryu` formal verification & ops guard integration |
 | [skills/boundary-driven-dev/assets/bodd.toml.example](./skills/boundary-driven-dev/assets/bodd.toml.example) | Example declarative `bodd.toml` manifest |
+| [skills/boundary-driven-dev/assets/hook-claude-code.json](./skills/boundary-driven-dev/assets/hook-claude-code.json) | Example Claude Code `PreToolUse` hook config for `pre_tool_guard.sh` |
 | [skills/boundary-driven-dev/scripts/verify_boundary.sh](./skills/boundary-driven-dev/scripts/verify_boundary.sh) | Phase B verification gate (manifest, boundary integrity, lint, tests, `codegraphen`) |
-| [skills/boundary-driven-dev/scripts/reset_impl.sh](./skills/boundary-driven-dev/scripts/reset_impl.sh) | Guarded `impl` reset script (built-in + `bodd.toml` guards) |
-| [tests/test_scripts.sh](./tests/test_scripts.sh) | Script regression self-test suite (Rust / TS / `codegraphen`) |
+| [skills/boundary-driven-dev/scripts/reset_impl.sh](./skills/boundary-driven-dev/scripts/reset_impl.sh) | Guarded `impl` reset script (single-file or `--all` via `bodd.toml`) |
+| [skills/boundary-driven-dev/scripts/pre_tool_guard.sh](./skills/boundary-driven-dev/scripts/pre_tool_guard.sh) | Phase B pre-tool write guard (blocks edits to boundaries and `bodd.toml`) |
+| [examples/rust-coupon/](./examples/rust-coupon/README.md) | Rust workspace example with `codegraphen` forbid gate and `xiryu` workflow spec |
+| [examples/python-quota/](./examples/python-quota/README.md) | Pure stdlib Python example (`unittest`, `lang = "custom"`) |
+| [tests/test_scripts.sh](./tests/test_scripts.sh) | Script regression self-test suite (T1-T30: Rust / TS / `codegraphen` / guard / batch reset) |
 | [LICENSE](./LICENSE) | MIT License |

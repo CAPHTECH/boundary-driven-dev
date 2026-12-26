@@ -10,6 +10,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check shell script syntax
-        run: bash -n skills/boundary-driven-dev/scripts/verify_boundary.sh skills/boundary-driven-dev/scripts/reset_impl.sh tests/test_scripts.sh
+        run: bash -n skills/boundary-driven-dev/scripts/verify_boundary.sh skills/boundary-driven-dev/scripts/reset_impl.sh skills/boundary-driven-dev/scripts/pre_tool_guard.sh tests/test_scripts.sh
       - name: Run regression self-tests
         run: ./tests/test_scripts.sh
+      - name: Verify Rust coupon example
+        run: cd examples/rust-coupon && SKIP_CODEGRAPH=1 ../../skills/boundary-driven-dev/scripts/verify_boundary.sh
+      - name: Verify Python quota example
+        run: cd examples/python-quota && SKIP_CODEGRAPH=1 ../../skills/boundary-driven-dev/scripts/verify_boundary.sh
