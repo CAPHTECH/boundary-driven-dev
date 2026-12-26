@@ -95,4 +95,4 @@ Run from the target project root:
 ```bash
 cd <project-root> && <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
 ```
-To combine this with forbidden call-path checks via `CODEGRAPH_FORBID`, see [codegraphen-integration.md](./references/codegraphen-integration.md).
+To combine this with forbidden call-path checks via `CODEGRAPH_FORBID`, see [codegraphen-integration.md](./codegraphen-integration.md).

@@ -1,0 +1,24 @@
+# Boundary-Driven Development (BoDD) manifest
+# Place at the target project root as bodd.toml and commit with the Phase A baseline.
+
+lang = "rust" # "rust" or "ts"
+
+[boundary]
+# Read-only during Phase B; verified unmodified by verify_boundary.sh and protected by reset_impl.sh.
+spec_paths = [
+  "crates/*-spec/",
+  "crates/*-impl/tests/",
+]
+
+[volatile]
+# Disposable implementation locations regenerated from scratch in Phase B.
+impl_paths = [
+  "crates/*-impl/src/",
+]
+
+[gates]
+# Optional codegraphen forbidden call paths ("from_sym=>target_sym").
+forbid = [
+  # "sym:crates/coupon-impl/src/lib.rs:function:build_apply_plan=>sym:crates/coupon-spec/src/lib.rs:method:CouponRepository::increment_usage",
+]
+skip_codegraph = false

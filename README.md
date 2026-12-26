@@ -2,7 +2,7 @@
 
 > **Persistent Boundaries, Disposable Implementations**
 
-An Agent Skill that prevents AI agents from silently filling in ambiguous requirements ("omniscient mode") by separating **persistent boundaries** (types, Ports, conformance tests) from **disposable implementations** that can be reset to an empty Hole stub and regenerated from scratch at any time.
+An Agent Skill for **Boundary-Driven Development (BoDD)** that prevents AI agents from silently filling in ambiguous requirements ("omniscient mode") by separating **persistent boundaries** (types, Ports, conformance tests) from **disposable implementations** that can be reset to an empty Hole stub and regenerated from scratch at any time.
 
 ## Core Pillars
 
@@ -11,16 +11,31 @@ An Agent Skill that prevents AI agents from silently filling in ambiguous requir
 3. **Conformance & Graph Gates** — Mechanically verify unmodified boundaries, non-zero executed tests, zero dependency cycles, and no side-effect leaks using conformance tests and optional structural analysis ([`codegraphen`](https://github.com/CAPHTECH/codegraphen)).
 4. **`SPEC_GAP` Escape Hatch** — When contracts contradict each other or requirements are missing, stop immediately instead of hiding it in the implementation and hand back to Phase A (boundary design).
 
+For the full rationale and design philosophy behind these pillars, see [docs/philosophy.md](./docs/philosophy.md).
+
 ---
 
-## Workflow (Strict Phase A / Phase B Separation)
+## Workflow (Strict Phase Separation)
 
 | Mode | Goal | Editable Scope |
 | --- | --- | --- |
-| **Phase A (Architect)** | Surface open questions `[Q1]..`, define boundaries, isolate Ports, write conformance tests | `*-spec/` (initial setup only: empty `*-impl` stub and persistent test runner) |
-| **Phase B (Implementer)** | Implement or regenerate from scratch against finalized `spec` (**separate session / subagent recommended**) | `*-impl/src/` (or `*.impl.ts`) only; `spec` and conformance tests are read-only |
+| **Phase 0 (Spike, Optional)** | Answer hard-to-reverse runtime unknowns with a timeboxed, throwaway experiment | Disposable `spike/<topic>` branch/worktree only (never merged) |
+| **Phase A (Architect)** | Surface open questions `[Q1]..`, define boundaries, isolate Ports, write conformance tests & optional `bodd.toml` | `*-spec/` (plus `bodd.toml` and initial empty `*-impl` stub / persistent runner) |
+| **Phase B (Implementer)** | Implement or regenerate from scratch against frozen `spec` (**separate fresh session / subagent recommended**) | `*-impl/src/` (or `*.impl.ts`) only; `spec`, tests, and `bodd.toml` are read-only |
 
-Once all `[Q1]..` from Phase A are resolved, lock the baseline with `git commit` and start Phase B.
+Once all `[Q1]..` from Phase A are resolved, lock the baseline with `git commit` and start Phase B. If Phase B hits a contradiction, broken oracle, or environment failure, it stops cleanly with `SPEC_GAP`, `TEST_GAP`, or `ENV_ERROR`.
+
+---
+
+## Skills Included
+
+This repository ships three composable skills under `./skills/`:
+
+| Skill | Purpose | Recommended Model |
+| --- | --- | --- |
+| [`boundary-driven-dev`](./skills/boundary-driven-dev/SKILL.md) | Full BoDD workflow (Phase 0 / A / B routing, references, scripts, `bodd.toml.example`) | Any |
+| [`bodd-architect`](./skills/bodd-architect/SKILL.md) | Standalone Phase A specialist (boundary design, Oracle discipline, `[Q1]..`, `bodd.toml`) | High-reasoning model |
+| [`bodd-implementer`](./skills/bodd-implementer/SKILL.md) | Standalone, ultra-lean Phase B specialist (fresh-context zero-based implementation) | Fast / lower-cost model (**model arbitrage**) |
 
 ---
 
@@ -28,26 +43,44 @@ Once all `[Q1]..` from Phase A are resolved, lock the baseline with `git commit`
 
 ### `npx skills`
 ```bash
+# Install all skills in this repository
 npx skills add CAPHTECH/boundary-driven-dev
+
+# Or install an individual skill
+npx skills add CAPHTECH/boundary-driven-dev --skill bodd-architect
+npx skills add CAPHTECH/boundary-driven-dev --skill bodd-implementer
 ```
 
-### Antigravity (Global / Workspace)
-```bash
-# Global
-git clone https://github.com/CAPHTECH/boundary-driven-dev.git ~/.gemini/config/skills/boundary-driven-dev
+### Manual Install (Clone & Symlink)
 
-# Workspace-scoped
-git clone https://github.com/CAPHTECH/boundary-driven-dev.git .agents/skills/boundary-driven-dev
-```
+Because the skills live under `skills/` for multi-skill scalability, clone the repository once and symlink the skill(s) you want into your agent's skills directory:
 
-### Claude Code
 ```bash
-git clone https://github.com/CAPHTECH/boundary-driven-dev.git ~/.claude/skills/boundary-driven-dev
-```
+git clone https://github.com/CAPHTECH/boundary-driven-dev.git
+cd boundary-driven-dev
 
-### Codex
-```bash
-git clone https://github.com/CAPHTECH/boundary-driven-dev.git ~/.codex/skills/boundary-driven-dev
+# Antigravity (Global)
+ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.gemini/config/skills/boundary-driven-dev
+ln -sfn "$(pwd)/skills/bodd-architect" ~/.gemini/config/skills/bodd-architect
+ln -sfn "$(pwd)/skills/bodd-implementer" ~/.gemini/config/skills/bodd-implementer
+
+# Antigravity (Workspace-scoped)
+ln -sfn "$(pwd)/skills/boundary-driven-dev" <project-root>/.agents/skills/boundary-driven-dev
+
+# Agent Skills (~/.agents/skills)
+ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.agents/skills/boundary-driven-dev
+ln -sfn "$(pwd)/skills/bodd-architect" ~/.agents/skills/bodd-architect
+ln -sfn "$(pwd)/skills/bodd-implementer" ~/.agents/skills/bodd-implementer
+
+# Claude Code
+ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.claude/skills/boundary-driven-dev
+ln -sfn "$(pwd)/skills/bodd-architect" ~/.claude/skills/bodd-architect
+ln -sfn "$(pwd)/skills/bodd-implementer" ~/.claude/skills/bodd-implementer
+
+# Codex
+ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.codex/skills/boundary-driven-dev
+ln -sfn "$(pwd)/skills/bodd-architect" ~/.codex/skills/bodd-architect
+ln -sfn "$(pwd)/skills/bodd-implementer" ~/.codex/skills/bodd-implementer
 ```
 
 ---
@@ -57,21 +90,35 @@ git clone https://github.com/CAPHTECH/boundary-driven-dev.git ~/.codex/skills/bo
 Run the scripts **from the target project root**, invoking them from the installed skill directory.
 
 ```bash
-# Rust (boundary integrity + clippy + 0-test guard + optional codegraphen gate)
+# With bodd.toml at the project root (zero-arg; copy from assets/bodd.toml.example)
+cd <project-root>
+<skill-dir>/scripts/verify_boundary.sh
+
+# Or point to a manifest explicitly
+<skill-dir>/scripts/verify_boundary.sh --manifest path/to/bodd.toml
+
+# Without bodd.toml — Rust (boundary integrity + clippy + 0-test guard + optional codegraphen gate)
 cd <project-root>
 <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
 
-# TypeScript
+# Without bodd.toml — TypeScript
 cd <project-root>
 <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
 
-# Reset an implementation file to an empty Hole stub for regeneration (protects spec / conformance / tests)
+# Reset an implementation file to an empty Hole stub for regeneration
+# (protects spec / conformance / tests AND any paths listed in bodd.toml [boundary] spec_paths)
 <skill-dir>/scripts/reset_impl.sh crates/coupon-impl/src/lib.rs
 ```
 
 ### Environment Variables (`verify_boundary.sh`)
-- `SKIP_CODEGRAPH=1`: Explicitly skip the `codegraphen` structural gate (Step `[4/4]`); auto-skipped when `codegraphen` is not installed.
-- `CODEGRAPH_FORBID="from=>target;..."`: Check forbidden call paths with `codegraphen verify --include-possible --json`.
+- `SKIP_CODEGRAPH=1|0`: Explicitly skip (`1`) or force (`0`) Step `[4/4]` (overrides `[gates] skip_codegraph` in `bodd.toml`; auto-skipped when `codegraphen` is not installed).
+- `CODEGRAPH_FORBID="from=>target;..."`: Check forbidden call paths with `codegraphen verify --include-possible --json` (merged with `[gates] forbid` in `bodd.toml`).
+
+---
+
+## Verification Ladder
+
+Dial verification rigor to blast radius—from **Level 1** (static types & Ports) and **Level 2** (conformance + `codegraphen`) up through **Level 3** (property-based & mutation testing), **Level 4** (stateful Fake Ports & formal pre-verification), and **Level 5** (multi-boundary composition & Chaos Regeneration CI). See [verification-ladder.md](./skills/boundary-driven-dev/references/verification-ladder.md).
 
 ---
 
@@ -83,7 +130,7 @@ Pairing this skill with [`codegraphen`](https://github.com/CAPHTECH/codegraphen)
 - **Phase B (Gate)**: Step `[4/4]` of `verify_boundary.sh` automatically checks dependency cycles, layer violations, and forbidden call paths (`CODEGRAPH_FORBID`).
 - **Side-Effect Leak Check**: Use `codegraph_callees(include_unresolved: true)` to catch direct calls such as `SystemTime::now` or `env::var` that slip past tests.
 
-See [references/codegraphen-integration.md](./references/codegraphen-integration.md) for details.
+See [skills/boundary-driven-dev/references/codegraphen-integration.md](./skills/boundary-driven-dev/references/codegraphen-integration.md) for details.
 
 ---
 
@@ -100,11 +147,17 @@ Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guar
 
 | Path | Purpose |
 | --- | --- |
-| [SKILL.md](./SKILL.md) | Core skill definition (Mode Routing, Phase A/B rules, workflow) |
-| [references/rust-conformance.md](./references/rust-conformance.md) | Rust workspace layout and persistent `tests/conformance.rs` pattern |
-| [references/ts-conformance.md](./references/ts-conformance.md) | TypeScript / Vitest layout pattern |
-| [references/codegraphen-integration.md](./references/codegraphen-integration.md) | `codegraphen` integration recipes and known caveats |
-| [scripts/verify_boundary.sh](./scripts/verify_boundary.sh) | Phase B verification gate (boundary integrity, lint, tests, `codegraphen`) |
-| [scripts/reset_impl.sh](./scripts/reset_impl.sh) | Guarded `impl` reset script |
+| [skills/boundary-driven-dev/SKILL.md](./skills/boundary-driven-dev/SKILL.md) | Core skill definition (Phase 0/A/B routing, rules, escape hatches, workflow) |
+| [skills/bodd-architect/SKILL.md](./skills/bodd-architect/SKILL.md) | Standalone Phase A specialist skill (boundary design, Oracle discipline) |
+| [skills/bodd-implementer/SKILL.md](./skills/bodd-implementer/SKILL.md) | Standalone Phase B specialist skill (fresh-context zero-based implementation) |
+| [docs/philosophy.md](./docs/philosophy.md) | Design philosophy, empirical grounding, and limits of BoDD |
+| [skills/boundary-driven-dev/references/spike-to-boundary.md](./skills/boundary-driven-dev/references/spike-to-boundary.md) | Phase 0 throwaway Spike and mid-flight Abandon & Reset workflow |
+| [skills/boundary-driven-dev/references/verification-ladder.md](./skills/boundary-driven-dev/references/verification-ladder.md) | 5-rung Verification Ladder (types to Chaos Regeneration CI) |
+| [skills/boundary-driven-dev/references/rust-conformance.md](./skills/boundary-driven-dev/references/rust-conformance.md) | Rust workspace layout and persistent `tests/conformance.rs` pattern |
+| [skills/boundary-driven-dev/references/ts-conformance.md](./skills/boundary-driven-dev/references/ts-conformance.md) | TypeScript / Vitest layout pattern |
+| [skills/boundary-driven-dev/references/codegraphen-integration.md](./skills/boundary-driven-dev/references/codegraphen-integration.md) | `codegraphen` integration recipes and known caveats |
+| [skills/boundary-driven-dev/assets/bodd.toml.example](./skills/boundary-driven-dev/assets/bodd.toml.example) | Example declarative `bodd.toml` manifest |
+| [skills/boundary-driven-dev/scripts/verify_boundary.sh](./skills/boundary-driven-dev/scripts/verify_boundary.sh) | Phase B verification gate (manifest, boundary integrity, lint, tests, `codegraphen`) |
+| [skills/boundary-driven-dev/scripts/reset_impl.sh](./skills/boundary-driven-dev/scripts/reset_impl.sh) | Guarded `impl` reset script (built-in + `bodd.toml` guards) |
 | [tests/test_scripts.sh](./tests/test_scripts.sh) | Script regression self-test suite (Rust / TS / `codegraphen`) |
 | [LICENSE](./LICENSE) | MIT License |

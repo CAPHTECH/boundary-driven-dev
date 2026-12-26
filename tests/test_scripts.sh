@@ -6,8 +6,9 @@ set -euo pipefail
 # optional codegraphen CODEGRAPH_FORBID gates.
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
-VERIFY="${REPO_ROOT}/scripts/verify_boundary.sh"
-RESET="${REPO_ROOT}/scripts/reset_impl.sh"
+SKILL_DIR="${REPO_ROOT}/skills/boundary-driven-dev"
+VERIFY="${SKILL_DIR}/scripts/verify_boundary.sh"
+RESET="${SKILL_DIR}/scripts/reset_impl.sh"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -347,6 +348,129 @@ if command -v codegraphen >/dev/null 2>&1; then
 else
   skip "T14 codegraphen CODEGRAPH_FORBID safe (codegraphen not installed)"
   skip "T15 codegraphen CODEGRAPH_FORBID unsafe (codegraphen not installed)"
+fi
+
+# ---------------------------------------------------------------------------
+# bodd.toml manifest tests (T16-T20)
+# ---------------------------------------------------------------------------
+RUST_MANIFEST="${TMP}/rust-manifest"
+cp -R "$RUST_WS" "$RUST_MANIFEST"
+rm -rf "${RUST_MANIFEST}/.git"
+cat <<'EOF' > "${RUST_MANIFEST}/bodd.toml"
+lang = "rust"
+
+[boundary]
+spec_paths = [
+  "crates/*-spec/",
+  "crates/*-impl/tests/",
+  "crates/demo-impl/src/custom_contract.rs",
+]
+
+[volatile]
+impl_paths = ["crates/*-impl/src/"]
+
+[gates]
+skip_codegraph = true
+EOF
+echo "// custom contract" > "${RUST_MANIFEST}/crates/demo-impl/src/custom_contract.rs"
+git_init_commit "$RUST_MANIFEST"
+
+# T16: bodd.toml zero-arg Rust positive pass
+run_capture "$OUT" bash -c "cd '${RUST_MANIFEST}' && '${VERIFY}'"
+if [ "$LAST_RC" -eq 0 ] && grep -q "Loaded manifest: bodd.toml" "$OUT" && grep -q "Verified total passed tests: 1" "$OUT" && grep -q "skip_codegraph=true in manifest" "$OUT"; then
+  pass "T16 bodd.toml zero-arg Rust positive pass"
+else
+  fail "T16 bodd.toml zero-arg Rust positive pass" "rc=${LAST_RC} $(tail -n 10 "$OUT")"
+fi
+
+# T17: bodd.toml rejects unstaged spec edit with [BOUNDARY_VIOLATION]
+printf '\n' >> "${RUST_MANIFEST}/crates/demo-spec/src/lib.rs"
+run_capture "$OUT" bash -c "cd '${RUST_MANIFEST}' && '${VERIFY}'"
+if [ "$LAST_RC" -ne 0 ] && grep -q "\[BOUNDARY_VIOLATION\]" "$OUT" && grep -q "Spec/boundary files were modified" "$OUT"; then
+  pass "T17 bodd.toml rejects unstaged spec edit"
+else
+  fail "T17 bodd.toml rejects unstaged spec edit" "rc=${LAST_RC} $(cat "$OUT")"
+fi
+git -C "$RUST_MANIFEST" checkout -q -- crates/demo-spec/src/lib.rs
+
+# T18: reset_impl.sh protects custom boundary path declared in bodd.toml
+run_capture "$OUT" "$RESET" "${RUST_MANIFEST}/crates/demo-impl/src/custom_contract.rs"
+T18_CUSTOM_RC=$LAST_RC
+T18_CUSTOM_MSG=$(cat "$OUT")
+run_capture "$OUT" "$RESET" "${RUST_MANIFEST}/crates/demo-impl/src/lib.rs"
+T18_IMPL_RC=$LAST_RC
+if [ "$T18_CUSTOM_RC" -ne 0 ] && printf '%s' "$T18_CUSTOM_MSG" | grep -q "protected by bodd.toml" && [ "$T18_IMPL_RC" -eq 0 ]; then
+  pass "T18 reset_impl.sh protects bodd.toml boundary path"
+else
+  fail "T18 reset_impl.sh protects bodd.toml boundary path" "custom=${T18_CUSTOM_RC} impl=${T18_IMPL_RC} msg=${T18_CUSTOM_MSG}"
+fi
+
+# T19: missing explicit --manifest fails with [ENV_ERROR]
+run_capture "$OUT" bash -c "cd '${RUST_MANIFEST}' && '${VERIFY}' --manifest nonexistent.toml"
+if [ "$LAST_RC" -ne 0 ] && grep -q "\[ENV_ERROR\]" "$OUT" && grep -q "Manifest not found" "$OUT"; then
+  pass "T19 missing --manifest reports ENV_ERROR"
+else
+  fail "T19 missing --manifest reports ENV_ERROR" "rc=${LAST_RC} $(cat "$OUT")"
+fi
+
+# T20: bodd.toml [gates] forbid rules with codegraphen (and SKIP_CODEGRAPH=0 override)
+if command -v codegraphen >/dev/null 2>&1; then
+  RUST_FORBID_SAFE="${TMP}/rust-forbid-safe"
+  cp -R "$RUST_WS" "$RUST_FORBID_SAFE"
+  rm -rf "${RUST_FORBID_SAFE}/.git"
+  cat <<'EOF' > "${RUST_FORBID_SAFE}/bodd.toml"
+lang = "rust"
+
+[boundary]
+spec_paths = [
+  "crates/*-spec/",
+  "crates/*-impl/tests/",
+]
+
+[gates]
+forbid = [
+  "sym:crates/demo-impl/src/lib.rs:function:pure_step=>sym:crates/demo-impl/src/lib.rs:function:side_effect_step",
+]
+skip_codegraph = true
+EOF
+  git_init_commit "$RUST_FORBID_SAFE"
+
+  # Safe path passes when SKIP_CODEGRAPH=0 overrides skip_codegraph = true
+  run_capture "$OUT" bash -c "cd '${RUST_FORBID_SAFE}' && SKIP_CODEGRAPH=0 '${VERIFY}'"
+  T20_SAFE_RC=$LAST_RC
+  T20_SAFE_OUT=$(cat "$OUT")
+
+  # Unsafe path fails via [gates] forbid
+  cat <<'EOF' > "${RUST_FORBID_SAFE}/bodd.toml"
+lang = "rust"
+
+[boundary]
+spec_paths = [
+  "crates/*-spec/",
+  "crates/*-impl/tests/",
+]
+
+[gates]
+forbid = [
+  "sym:crates/demo-impl/src/lib.rs:method:DefaultCalc[Calc]::compute=>sym:crates/demo-impl/src/lib.rs:function:side_effect_step",
+]
+skip_codegraph = false
+EOF
+  git -C "$RUST_FORBID_SAFE" add bodd.toml
+  git -C "$RUST_FORBID_SAFE" -c user.name=Test -c user.email=test@local commit -q -m "unsafe forbid rule"
+  run_capture "$OUT" bash -c "cd '${RUST_FORBID_SAFE}' && '${VERIFY}'"
+  T20_UNSAFE_RC=$LAST_RC
+  T20_UNSAFE_OUT=$(cat "$OUT")
+
+  if [ "$T20_SAFE_RC" -eq 0 ] && printf '%s' "$T20_SAFE_OUT" | grep -q "verify OK (safe)" \
+    && [ "$T20_UNSAFE_RC" -ne 0 ] && printf '%s' "$T20_UNSAFE_OUT" | grep -q "\[VERIFICATION_FAILURE\]" \
+    && printf '%s' "$T20_UNSAFE_OUT" | grep -q "Forbidden call path detected"; then
+    pass "T20 bodd.toml [gates] forbid and SKIP_CODEGRAPH=0 override"
+  else
+    fail "T20 bodd.toml [gates] forbid and SKIP_CODEGRAPH=0 override" "safe_rc=${T20_SAFE_RC} unsafe_rc=${T20_UNSAFE_RC} safe_out=$(printf '%s' "$T20_SAFE_OUT" | tail -n 5) unsafe_out=$(printf '%s' "$T20_UNSAFE_OUT" | tail -n 5)"
+  fi
+else
+  skip "T20 bodd.toml [gates] forbid (codegraphen not installed)"
 fi
 
 echo "----------------------------------------"
