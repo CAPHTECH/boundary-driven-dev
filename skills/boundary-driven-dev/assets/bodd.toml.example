@@ -1,7 +1,7 @@
 # Boundary-Driven Development (BoDD) manifest
 # Place at the target project root as bodd.toml and commit with the Phase A baseline.
 
-lang = "rust" # "rust", "ts", "python", "go", or "custom"
+lang = "rust" # "rust", "ts", "python", "go", "swift", or "custom"
 
 [boundary]
 # Read-only during Phase B; verified unmodified by verify_boundary.sh and protected by reset_impl.sh.
@@ -18,7 +18,7 @@ impl_paths = [
 
 [commands]
 # Optional overrides for Step [2/4] (lint) and Step [3/4] (test).
-# Required ("test") when lang = "custom"; works for any language (Swift, Java, Kotlin, C#, Ruby, etc.).
+# Required ("test") when lang = "custom"; works for any language (Java, Kotlin, C#, Ruby, non-SwiftPM Swift, etc.).
 # lint = "golangci-lint run"
 # test = "swift test"
 
@@ -27,4 +27,7 @@ impl_paths = [
 forbid = [
   # "sym:crates/coupon-impl/src/lib.rs:function:build_apply_plan=>sym:crates/coupon-spec/src/lib.rs:method:CouponRepository::increment_usage",
 ]
+codegraph_scope = "repo" # "repo" (default) or "slice" (brownfield repos with pre-existing cycles)
+# codegraph_scope_mode = "intersecting" # or "closed" (requires codegraphen v0.17.0+)
+# scope_paths = ["crates/my-slice-spec/", "crates/my-slice-impl/src/"] # Optional override for codegraph_scope = "slice"
 skip_codegraph = false

@@ -26,6 +26,12 @@ Skip BoDD when boundary scaffolding costs more than the risk it prevents:
 
 Use BoDD when ambiguity, external I/O, blast radius, or long-term AI maintenance makes silent assumptions expensive.
 
+**Highest-ROI sweet spots** (where heavy Phase A boundary design reliably pays back):
+- Stateful transitions with rollback, time windows, or cross-event coupling.
+- Multi-condition policies where implicit interactions silently break behavior.
+- Logic normally embedded inside heavy UI/ML/framework hosts that can be isolated behind Ports down to stdlib / `Foundation` for sub-second verification.
+- Keep thin host-shell event wiring (e.g., giant controller callbacks, lifecycle hooks) **outside** Phase B—verify it explicitly in **Phase C** with minimal wiring tests / E2E checks.
+
 ## Core Pillars
 
 1. **Ambiguity-First Spec**: List every ambiguity upfront as `[Q1]`, `[Q2]`, ... instead of guessing.
@@ -42,8 +48,9 @@ Execute **exactly one** mode below per session/turn. **Never mix Phase A and Pha
 | Mode | Triggers | Editable Scope | Read These References |
 | --- | --- | --- | --- |
 | **Phase 0 (Spike)** | Boundary cannot be known without running code AND wrong boundary is costly to reverse | Disposable `spike/<topic>` branch/worktree only | [spike-to-boundary.md](./references/spike-to-boundary.md) |
-| **Phase A (Architect)** | New feature design, brownfield boundary extraction, spec changes, resolving `SPEC_GAP` / `TEST_GAP` | `*-spec` (or `spec.*` / `conformance.*`), `bodd.toml`, and initial empty `*-impl` stub + persistent runner | [rust-conformance.md](./references/rust-conformance.md), [ts-conformance.md](./references/ts-conformance.md), [python-conformance.md](./references/python-conformance.md), [go-conformance.md](./references/go-conformance.md), [verification-ladder.md](./references/verification-ladder.md), [mutation-gate.md](./references/mutation-gate.md), [codegraphen-integration.md](./references/codegraphen-integration.md), [xiryu-integration.md](./references/xiryu-integration.md), [bodd.toml.example](./assets/bodd.toml.example) |
+| **Phase A (Architect)** | New feature design, brownfield boundary extraction, spec changes, resolving `SPEC_GAP` / `TEST_GAP` | `*-spec` (or `spec.*` / `conformance.*`), `bodd.toml`, and initial empty `*-impl` stub + persistent runner | [rust-conformance.md](./references/rust-conformance.md), [ts-conformance.md](./references/ts-conformance.md), [python-conformance.md](./references/python-conformance.md), [go-conformance.md](./references/go-conformance.md), [swift-conformance.md](./references/swift-conformance.md), [verification-ladder.md](./references/verification-ladder.md), [mutation-gate.md](./references/mutation-gate.md), [codegraphen-integration.md](./references/codegraphen-integration.md), [xiryu-integration.md](./references/xiryu-integration.md), [bodd.toml.example](./assets/bodd.toml.example) |
 | **Phase B (Implementer)** | Implementing, regenerating, or swapping algorithms in `impl` against frozen `spec` (**fresh session / subagent recommended**) | `*-impl/src/` (or `*.impl.ts`) only; `spec`, tests, and `bodd.toml` are strictly read-only | [verify_boundary.sh](./scripts/verify_boundary.sh), [reset_impl.sh](./scripts/reset_impl.sh), [pre_tool_guard.sh](./scripts/pre_tool_guard.sh), [hook-claude-code.json](./assets/hook-claude-code.json), [mutation-gate.md](./references/mutation-gate.md), [codegraphen-integration.md](./references/codegraphen-integration.md), [xiryu-integration.md](./references/xiryu-integration.md) |
+| **Phase C (Wiring & Integration, Optional)** | Connecting a verified Phase B slice into a non-disposable host shell (controller, router, UI lifecycle) | Thin host adapter/wiring + integration/E2E tests only; never patch `impl` business rules or weaken `spec` | [verification-ladder.md](./references/verification-ladder.md), [codegraphen-integration.md](./references/codegraphen-integration.md) |
 
 > **Specialist Skills**: When installed alongside this skill, delegate **Phase A** (greenfield) to `bodd-architect` (high-reasoning model), **brownfield extraction** to `bodd-extract`, **production incidents / incident-to-conformance ops** to `bodd-incident`, and **Phase B** to `bodd-implementer` (fast/lower-cost model in a fresh context).
 
@@ -114,12 +121,13 @@ Once every `[Q1]..` from Phase A is resolved and all `todo!()` placeholders are 
      ```bash
      cd <project-root> && <skill-dir>/scripts/verify_boundary.sh --manifest path/to/bodd.toml
      ```
-   - Without `bodd.toml` (explicit args — presets: `rust`, `ts`, `python`, `go`; use `lang = "custom"` + `[commands]` in `bodd.toml` for any other language):
+   - Without `bodd.toml` (explicit args — presets: `rust`, `ts`, `python`, `go`, `swift`; use `lang = "custom"` + `[commands]` in `bodd.toml` for any other language or standalone compiler loop):
      ```bash
      cd <project-root> && <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
      cd <project-root> && <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
      cd <project-root> && <skill-dir>/scripts/verify_boundary.sh python "src/**/spec.py" "src/**/conformance.py" "tests/**/test_*.py"
      cd <project-root> && <skill-dir>/scripts/verify_boundary.sh go "pkg/*/spec/" "pkg/*/impl/*_test.go"
+     cd <project-root> && <skill-dir>/scripts/verify_boundary.sh swift "Sources/*Spec/" "Tests/"
      ```
 4. When `codegraphen` is available, check the implementation entry point for Port-bypassing I/O or `unwrap`/`expect`/`panic!` via MCP `codegraph_callees(include_unresolved: true)` or CLI fallback `codegraphen callees "<impl_entry_cell_id>" --depth 3 --include-unresolved` (prefer CLI if MCP prompts time out in subagent/headless runs; see [codegraphen-integration.md](./references/codegraphen-integration.md)).
 5. On failure, fix only `impl` and re-run (up to 3 attempts). If the issue is not resolved within 3 attempts, or points to a problem in `spec`, tests, or environment, emit `SPEC_GAP`, `TEST_GAP`, or `ENV_ERROR` and stop.
@@ -131,12 +139,22 @@ Once every `[Q1]..` from Phase A is resolved and all `todo!()` placeholders are 
 
 ---
 
+## Phase C: Thin Host Wiring & Integration (Optional)
+
+Passing Phase B proves the isolated slice conforms to `spec`—it does **not** prove a non-disposable host shell (e.g., an IME controller, HTTP router, or UI view controller) invokes the Port at the right lifecycle hook or passes populated fields.
+
+- **Scope**: Minimal adapter/wiring edits in the host shell plus integration/E2E tests only. Never patch `impl` business rules or weaken `spec` during Phase C.
+- **Verify every trigger path**: Walk each host event / lifecycle trigger mapped in Phase A (normal commit, alternate/live commit, cancel, reset, teardown) with an E2E test or event-trace check confirming the expected Port call order and payload.
+- **Escape Hatch**: If host reality contradicts a Phase A assumption (for example, a field is empty on one commit path or a reset hook fires too early), stop and report `SPEC_GAP` back to Phase A rather than hiding workarounds in `impl`.
+
+---
+
 ## CodeGraph Integration (`codegraphen`)
 
 When `codegraphen` is installed or connected via MCP, strengthen boundary design and verification in three places (details: [codegraphen-integration.md](./references/codegraphen-integration.md)):
 
 - **Phase A (Brownfield / Resolving `SPEC_GAP` / `TEST_GAP`)**: Use `codegraph_overview(signatures_only: true)` -> `codegraph_cut` to locate the minimal cut point, and `codegraph_impact(summary: true, tests_minimal: true)` to estimate the blast radius of boundary changes.
-- **Phase B (Verification Gate)**: Step `[4/4]` of `verify_boundary.sh` automatically runs `sync`, `cycles`, `audit` (`layer_order_violations == 0`), `diff-impact`, and `CODEGRAPH_FORBID` / `[gates] forbid` (`verify --include-possible`). Also run `codegraph_callees(include_unresolved: true)` to check for side-effect leaks.
+- **Phase B (Verification Gate)**: Step `[4/4]` of `verify_boundary.sh` automatically runs `sync`, `cycles`, `audit` (`layer_order_violations == 0`), `diff-impact`, and `CODEGRAPH_FORBID` / `[gates] forbid` (`verify --include-possible`). In brownfield repos with pre-existing cycles outside the slice, set `codegraph_scope = "slice"` (or `CODEGRAPH_SCOPE=slice`) instead of `skip_codegraph = true`. Also run `codegraph_callees(include_unresolved: true)` to check for side-effect leaks.
 - **Pre-Reset (Regenerability Check)**: Run `codegraph_callers` / `codegraph_scenario(mode: "what-if")` to confirm no external code depends directly on `*-impl` internals.
 
 ---

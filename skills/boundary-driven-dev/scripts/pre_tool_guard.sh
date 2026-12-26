@@ -349,7 +349,12 @@ if [[ "$CHECK_PATH" == *-spec/* ]] \
   || [[ "$CHECK_PATH" == *.spec.* ]] \
   || [[ "$CHECK_PATH" == *_test.* ]] \
   || [[ "$CHECK_PATH" == test_* ]] \
-  || [[ "$CHECK_PATH" == */test_* ]]; then
+  || [[ "$CHECK_PATH" == */test_* ]] \
+  || [[ "$CHECK_PATH" == *Spec.swift ]] \
+  || [[ "$CHECK_PATH" == *Conformance*.swift ]] \
+  || [[ "$CHECK_PATH" == *Tests.swift ]] \
+  || [[ "$CHECK_PATH" == Tests/* ]] \
+  || [[ "$CHECK_PATH" == */Tests/* ]]; then
   block_write "$CHECK_PATH"
 fi
 

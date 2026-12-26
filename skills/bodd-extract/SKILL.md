@@ -54,6 +54,7 @@ Identify the narrowest seam between the entry point and external side effects:
 - Check external callers to verify no hidden consumers depend on internals you plan to move behind the boundary:
   - MCP: `codegraph_callers(target: "<symbol>")` / `codegraph_scenario(mode: "what-if", target: "<symbol>")`
   - CLI fallback: `codegraphen callers "<symbol>"` / `codegraphen scenario --mode what-if --target "<symbol>"`
+- For stateful policies wired into a large host controller, also inspect every lifecycle entry point (`codegraphen context` / `callers`) and draft a **Host Event / Lifecycle Wiring Table** mapping each caller trigger (e.g., normal commit, alternate/live commit, cancel, reset) to its expected Port method, payload source, and ordering. Flag ambiguous lifecycle hooks as `[Q*]`.
 
 ### 3. Pick One Module Slice
 Choose **one** cohesive slice with:
@@ -77,6 +78,7 @@ Introduce Ports (Traits / Interfaces / Protocols) at the Step 2 cut point and se
   - TypeScript: `spec.ts` + `conformance.ts` + `gen.impl.test.ts`.
   - Python: `spec.py` + `conformance.py` + `tests/<slice>/test_impl.py`.
   - Go: `spec/` (`spec.go`, `conformance.go`) + `impl/conformance_test.go`.
+  - Swift: `*Spec.swift` + `*Conformance.swift` + `*Tests.swift` (SwiftPM `lang = "swift"`, or isolated `Foundation`-only slice via `lang = "custom"` + `swiftc`; see `references/swift-conformance.md`).
   - Other languages: separate boundary/conformance files from disposable impl files and configure `lang = "custom"` + `[commands]` in `bodd.toml`.
 - **Disposable implementation** (`impl`): existing legacy logic adapted to satisfy the new Port/contract with **no behavioral changes** during extraction.
 - Keep existing public entry points as thin compatibility wrappers if external callers cannot be updated in this slice.
@@ -85,7 +87,7 @@ Introduce Ports (Traits / Interfaces / Protocols) at the Step 2 cut point and se
 Create `bodd.toml` at the project root so BoDD gates enforce the extracted boundary mechanically:
 
 ```toml
-lang = "rust" # "rust", "ts", "python", "go", or "custom"
+lang = "rust" # "rust", "ts", "python", "go", "swift", or "custom"
 
 [boundary]
 spec_paths = [
@@ -109,6 +111,9 @@ impl_paths = [
 forbid = [
   # "sym:<path>:<kind>:<from>=>sym:<path>:<kind>:<forbidden_target>",
 ]
+# Use "slice" in brownfield repos with pre-existing legacy cycles outside the extracted slice
+# so slice-level cycle checks and [gates] forbid stay active (instead of skip_codegraph = true).
+codegraph_scope = "slice"
 skip_codegraph = false
 ```
 
@@ -128,19 +133,29 @@ skip_codegraph = false
    codegraphen cycles --repo . --json
    codegraphen audit --repo . --json
    ```
-   Confirm dependency cycles are `[]` and `layer_order_violations` is `0`. Inspect implementation callees (`codegraphen callees "<impl_entry_cell_id>" --depth 3 --include-unresolved`) for Port-bypassing I/O.
+   - With `codegraph_scope = "repo"` (clean repos): confirm dependency cycles are `[]` and `layer_order_violations` is `0`.
+   - With `codegraph_scope = "slice"` (brownfield repos with pre-existing legacy cycles): confirm `verify_boundary.sh` reports zero cycles intersecting the slice and passes all `[gates] forbid` rules; record pre-existing out-of-slice cycles/violations as baseline context.
+   - Inspect implementation callees (`codegraphen callees "<impl_entry_cell_id>" --depth 3 --include-unresolved`) for Port-bypassing I/O.
 3. Confirm characterization/conformance tests pass with non-zero test count.
 4. Lock the extracted baseline with `git commit` (including `bodd.toml`, boundary files, tests, and adapted `impl`).
 5. **Optional Regeneration Check**: Once `[Q1]..` questions are resolved and owner-confirmed, reset only the volatile `impl` with `<boundary-driven-dev-skill-dir>/scripts/reset_impl.sh` (or `--all --manifest bodd.toml`) and regenerate from scratch in a **fresh session** using `bodd-implementer`.
 
+### 8. Phase C — Thin Host Wiring & Integration Smoke
+After Phase B passes against the isolated slice, wire the verified slice into the host controller with minimal diff:
+- Touch only thin adapter/wiring code and integration/E2E tests (never patch `impl` business logic or weaken `spec` here).
+- Verify **every** lifecycle trigger path from the Host Event / Lifecycle Wiring Table (e.g., normal commit vs. alternate/live commit, cancel, reset, teardown) with an E2E test or event-trace check confirming payload fields and call ordering.
+- If a host quirk breaks an assumption made in Phase A (e.g., an empty field on one commit path or a reset hook firing prematurely), stop and report `SPEC_GAP` back to Phase A.
+
 ## Output Order (Mandatory)
 1. **Slice Selected & Cut Point**: Entry point(s), isolated side effects, blast radius summary, and explicitly out-of-scope modules.
 2. **Open Questions (`[Q1]`, `[Q2]`, ...)**: Questionable legacy behaviors spotted during characterization awaiting owner confirmation.
-3. **Boundary & Port Definitions (`spec`)**: Types, errors, Ports, and contracts introduced.
-4. **Characterization / Conformance Tests**: Tests added, clearly distinguishing confirmed contracts from `[Q1]..` characterization snapshots.
-5. **`bodd.toml` & Verification Result**: Exact `verify_boundary.sh` and `codegraphen` (`cycles`, `audit`, `forbid`) results plus baseline commit SHA (or readiness to commit).
+3. **Host Event / Lifecycle Wiring Table** *(when stateful / host-wired)*: Host trigger, Port call, payload source, and ordering / reset point.
+4. **Boundary & Port Definitions (`spec`)**: Types, errors, Ports, and contracts introduced.
+5. **Characterization / Conformance Tests**: Tests added, clearly distinguishing confirmed contracts from `[Q1]..` characterization snapshots.
+6. **`bodd.toml` & Verification Result**: Exact `verify_boundary.sh` (`codegraph_scope`) and `codegraphen` (`cycles`, `audit`, `forbid`) results plus baseline commit SHA (or readiness to commit).
 
 ## Guarantee Scope & Honest Limits
-- Extraction and passing characterization tests prove that **observed behavior is preserved within the covered test cases** and that the new static boundary separates `spec` from `impl` without cycles or forbidden call paths.
+- Extraction and passing characterization tests prove that **observed behavior is preserved within the covered test cases** and that the new static boundary separates `spec` from `impl` without in-slice cycles or forbidden call paths.
+- Passing Phase B proves isolated slice conformance only; **Phase C integration/E2E checks** are required to prove host-controller lifecycle wiring and payload population.
 - Extraction does **not** prove that legacy behavior matches true business intent—legacy bugs remain preserved until flagged (`[Q1]..`), reviewed by an owner, and updated in Phase A.
 - Static graph checks (`codegraphen`) do not detect value-level or business-rule contradictions; those require conformance tests and human contract review.

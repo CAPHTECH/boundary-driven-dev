@@ -24,6 +24,7 @@ For the full rationale and design philosophy behind these pillars, see [docs/phi
 | **Phase 0 (Spike, Optional)** | Answer hard-to-reverse runtime unknowns with a timeboxed, throwaway experiment | Disposable `spike/<topic>` branch/worktree only (never merged) |
 | **Phase A (Architect)** | Surface open questions `[Q1]..`, define boundaries, isolate Ports, write conformance tests & optional `bodd.toml` | `*-spec/` (plus `bodd.toml` and initial empty `*-impl` stub / persistent runner) |
 | **Phase B (Implementer)** | Implement or regenerate from scratch against frozen `spec` (**separate fresh session / subagent recommended**) | `*-impl/src/` (or `*.impl.ts`) only; `spec`, tests, and `bodd.toml` are read-only |
+| **Phase C (Wiring, Optional)** | Connect a verified Phase B slice into a non-disposable host shell (controller/router/UI lifecycle) | Thin host adapter/wiring + integration/E2E tests only (no `impl` business-rule patches or `spec` edits) |
 
 Once all `[Q1]..` from Phase A are resolved, lock the baseline with `git commit` and start Phase B. If Phase B hits a contradiction, broken oracle, or environment failure, it stops cleanly with `SPEC_GAP`, `TEST_GAP`, or `ENV_ERROR`.
 
@@ -111,12 +112,13 @@ cd <project-root>
 # Or point to a manifest explicitly
 <skill-dir>/scripts/verify_boundary.sh --manifest path/to/bodd.toml
 
-# Without bodd.toml — language presets: rust, ts, python, go
+# Without bodd.toml — language presets: rust, ts, python, go, swift
 cd <project-root>
 <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
 <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
 <skill-dir>/scripts/verify_boundary.sh python "src/**/spec.py" "src/**/conformance.py" "tests/**/test_*.py"
 <skill-dir>/scripts/verify_boundary.sh go "pkg/*/spec/" "pkg/*/impl/*_test.go"
+<skill-dir>/scripts/verify_boundary.sh swift "Sources/*Spec/" "Tests/"
 
 # Any other language: set lang = "custom" with [commands] lint / test in bodd.toml
 
@@ -137,6 +139,8 @@ cd <project-root>
 
 ### Environment Variables (`verify_boundary.sh` & `pre_tool_guard.sh`)
 - `SKIP_CODEGRAPH=1|0`: Explicitly skip (`1`) or force (`0`) Step `[4/4]` (overrides `[gates] skip_codegraph` in `bodd.toml`; auto-skipped when `codegraphen` is not installed).
+- `CODEGRAPH_SCOPE=repo|slice`: Scope Step `[4/4]` cycles/audit to the entire repo (default) or to the slice (`[gates] scope_paths`, or `[boundary] spec_paths` + `[volatile] impl_paths`). Overrides `[gates] codegraph_scope` in `bodd.toml`.
+- `CODEGRAPH_SCOPE_MODE=intersecting|closed`: Match mode when `CODEGRAPH_SCOPE=slice` and `codegraphen` supports `--scope-mode` (`v0.17.0+`; default `intersecting`). Overrides `[gates] codegraph_scope_mode` in `bodd.toml`.
 - `CODEGRAPH_FORBID="from=>target;..."`: Check forbidden call paths with `codegraphen verify --include-possible --json` (merged with `[gates] forbid` in `bodd.toml`).
 - `BODD_PHASE=A` / `BODD_GUARD_OFF=1`: Bypass `pre_tool_guard.sh` enforcement (defaults to Phase B enforcement).
 
@@ -187,7 +191,7 @@ See [skills/boundary-driven-dev/references/xiryu-integration.md](./skills/bounda
 ```bash
 ./tests/test_scripts.sh
 ```
-Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guards (including `--all`), `pre_tool_guard.sh` CLI/JSON enforcement (T26-T30), and (when `codegraphen` is installed) `CODEGRAPH_FORBID` inside an isolated temporary directory.
+Tests Rust, TypeScript, Python, Go, and Swift boundary edits, 0-test rejection, `reset_impl.sh` guards (including `--all`), `pre_tool_guard.sh` CLI/JSON enforcement (T26-T30), Swift PascalCase guards, slice-scoped `codegraphen` checks (`--path` / `--scope-mode`), and `CODEGRAPH_FORBID` (T31-T36) inside an isolated temporary directory.
 
 ---
 
@@ -209,6 +213,7 @@ Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guar
 | [skills/boundary-driven-dev/references/ts-conformance.md](./skills/boundary-driven-dev/references/ts-conformance.md) | TypeScript / Vitest layout pattern |
 | [skills/boundary-driven-dev/references/python-conformance.md](./skills/boundary-driven-dev/references/python-conformance.md) | Python / pytest / `Protocol` layout pattern |
 | [skills/boundary-driven-dev/references/go-conformance.md](./skills/boundary-driven-dev/references/go-conformance.md) | Go / `go test` / `interface` layout pattern |
+| [skills/boundary-driven-dev/references/swift-conformance.md](./skills/boundary-driven-dev/references/swift-conformance.md) | Swift / SwiftPM & isolated `Foundation`-only `swiftc` layout patterns |
 | [skills/boundary-driven-dev/references/codegraphen-integration.md](./skills/boundary-driven-dev/references/codegraphen-integration.md) | `codegraphen` integration recipes and known caveats |
 | [skills/boundary-driven-dev/references/xiryu-integration.md](./skills/boundary-driven-dev/references/xiryu-integration.md) | Optional `xiryu` formal verification & ops guard integration |
 | [skills/boundary-driven-dev/assets/bodd.toml.example](./skills/boundary-driven-dev/assets/bodd.toml.example) | Example declarative `bodd.toml` manifest |
@@ -218,7 +223,7 @@ Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guar
 | [skills/boundary-driven-dev/scripts/pre_tool_guard.sh](./skills/boundary-driven-dev/scripts/pre_tool_guard.sh) | Phase B pre-tool write guard (blocks edits to boundaries and `bodd.toml`) |
 | [examples/rust-coupon/](./examples/rust-coupon/README.md) | Rust workspace example with `codegraphen` forbid gate and `xiryu` workflow spec |
 | [examples/python-quota/](./examples/python-quota/README.md) | Pure stdlib Python example (`unittest`, `lang = "custom"`) |
-| [tests/test_scripts.sh](./tests/test_scripts.sh) | Script regression self-test suite (T1-T30: Rust / TS / `codegraphen` / guard / batch reset) |
+| [tests/test_scripts.sh](./tests/test_scripts.sh) | Script regression self-test suite (T1-T36: Rust / TS / Python / Go / Swift / `codegraphen` slice, scope-mode & forbid / guard / batch reset) |
 | [site/](./site/index.html) | Bilingual zero-build GitHub Pages site (`index.html`, `ja/index.html`, `assets/style.css`, `assets/stack.svg`) |
 | [.github/workflows/pages.yml](./.github/workflows/pages.yml) | GitHub Actions workflow deploying `site/` to GitHub Pages |
 | [LICENSE](./LICENSE) | MIT License |

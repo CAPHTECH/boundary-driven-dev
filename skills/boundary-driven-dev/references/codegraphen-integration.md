@@ -28,10 +28,26 @@ Understand the structure at low token cost before reading full implementations, 
 Step `[4/4]` of `scripts/verify_boundary.sh` runs the following automatically (auto-skipped when `codegraphen` is not installed; explicitly skippable with `SKIP_CODEGRAPH=1`):
 
 1. `codegraphen sync . --json` — Refresh the graph index.
-2. `codegraphen cycles --repo . --json` — Fail if dependency cycles are not `[]`.
-3. `codegraphen audit --repo . --json` — Fail if `layer_order_violations` is non-zero.
+2. `codegraphen cycles --repo . --json` — Fail if dependency cycles are not `[]` (or, under `codegraph_scope = "slice"`, fail only on cycles intersecting the target slice).
+3. `codegraphen audit --repo . --json` — Fail if `layer_order_violations` is non-zero (in `slice` mode on `codegraphen 0.16.0`, logged as non-blocking until native `--path` support lands).
 4. `codegraphen diff-impact --repo . --git-diff --summary` — Print blast radius and health summary for the current diff.
 5. When `CODEGRAPH_FORBID` is set — Run `codegraphen verify --from <FROM> --target <TARGET> --include-possible --json` and fail if any forbidden call path is not `"safe"`.
+
+**Brownfield slice scoping (`codegraph_scope = "slice"` / `CODEGRAPH_SCOPE=slice`)**:
+In brownfield repositories with pre-existing dependency cycles outside the extracted BoDD slice, prefer `codegraph_scope = "slice"` over `skip_codegraph = true` so slice-level cycle checks and `[gates] forbid` stay active:
+```toml
+[gates]
+codegraph_scope = "slice" # "repo" (default) or "slice"
+codegraph_scope_mode = "intersecting" # "intersecting" (default) or "closed" (requires codegraphen v0.17.0+)
+# Optional explicit globs; defaults to [boundary] spec_paths + [volatile] impl_paths
+# scope_paths = ["Sources/Dict/", "Tests/DictTests/"]
+forbid = [
+  "sym:Sources/Dict/DictionarySuggestionPolicy.swift:function:evaluate=>sym:Sources/Host/InputController.swift:method:InputController::commit",
+]
+skip_codegraph = false
+```
+- **Native scoping (`codegraphen v0.17.0+`)**: Resolved in `CAPHTECH/codegraphen#26`. `verify_boundary.sh` detects `--path` and `--scope-mode` via `--help` and invokes `codegraphen cycles` / `audit` natively with `--path <glob>... --scope-mode intersecting|closed`, avoiding legacy `--max-cycles` truncation and scoping `layer_order_violations` to the slice.
+- **Fallback (`codegraphen <= 0.16.0`)**: When `--path` is not available, `verify_boundary.sh` queries `cycles --max-cycles 200 --json`, filters cycles whose `vertex_cell_ids` intersect the slice globs (warning if the 200-cycle cap is hit or if `closed` mode is requested), and logs repo-wide `layer_order_violations` as non-blocking while strictly enforcing every `[gates] forbid` rule.
 
 **Example forbidden call path (`CODEGRAPH_FORBID`)**:
 ```bash

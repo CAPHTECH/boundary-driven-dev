@@ -739,6 +739,317 @@ else
   fail "T30 reset_impl.sh --all missing bodd.toml ENV_ERROR and bash -n check" "miss_rc=${T30_MISS_RC} syntax_rc=${T30_SYNTAX_RC} out=${T30_MISS_OUT}"
 fi
 
+# ---------------------------------------------------------------------------
+# Swift preset, PascalCase guards, and slice-scoped codegraphen tests (T31-T35)
+# ---------------------------------------------------------------------------
+# T31: Swift preset via bodd.toml (XCTest pass, Swift Testing pass, 0-test rejection)
+SWIFT_WS="${TMP}/swift-ws"
+mkdir -p "${SWIFT_WS}/Sources/DictSpec" "${SWIFT_WS}/Sources/DictImpl" "${SWIFT_WS}/Tests/DictTests"
+printf 'import Foundation\n' > "${SWIFT_WS}/Sources/DictSpec/DictionarySuggestionSpec.swift"
+printf 'import Foundation\n' > "${SWIFT_WS}/Sources/DictImpl/DictionarySuggestionPolicy.swift"
+printf 'import XCTest\n' > "${SWIFT_WS}/Tests/DictTests/DictionarySuggestionTests.swift"
+cat <<'EOF' > "${SWIFT_WS}/bodd.toml"
+lang = "swift"
+
+[boundary]
+spec_paths = [
+  "Sources/*Spec/",
+  "Tests/",
+]
+
+[volatile]
+impl_paths = [
+  "Sources/*Impl/",
+]
+
+[gates]
+skip_codegraph = true
+EOF
+git_init_commit "$SWIFT_WS"
+
+SWIFT_FAKE_BIN="${TMP}/swift-fake-bin"
+mkdir -p "$SWIFT_FAKE_BIN"
+cat <<'EOF' > "${SWIFT_FAKE_BIN}/swift"
+#!/usr/bin/env bash
+if [ "${1:-}" = "build" ] && [ "${2:-}" = "--build-tests" ]; then
+  echo "fake swift build ok"
+  exit 0
+fi
+if [ "${1:-}" = "test" ]; then
+  case "${FAKE_SWIFT_MODE:-xctest}" in
+    xctest)
+      echo "Test Suite 'DictTests' passed."
+      echo "     Executed 3 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds"
+      echo "Test Suite 'All tests' passed."
+      echo "     Executed 3 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds"
+      exit 0
+      ;;
+    swift-testing)
+      echo "✔ Test run with 2 tests in 1 suite passed after 0.001 seconds."
+      exit 0
+      ;;
+    zero)
+      echo "Test Suite 'All tests' passed."
+      echo "     Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds"
+      exit 0
+      ;;
+  esac
+fi
+exit 2
+EOF
+chmod +x "${SWIFT_FAKE_BIN}/swift"
+
+run_capture "$OUT" bash -c "cd '${SWIFT_WS}' && PATH='${SWIFT_FAKE_BIN}:${PATH}' FAKE_SWIFT_MODE=xctest '${VERIFY}'"
+T31_XC_RC=$LAST_RC
+T31_XC_OUT=$(cat "$OUT")
+run_capture "$OUT" bash -c "cd '${SWIFT_WS}' && PATH='${SWIFT_FAKE_BIN}:${PATH}' FAKE_SWIFT_MODE=swift-testing '${VERIFY}'"
+T31_ST_RC=$LAST_RC
+T31_ST_OUT=$(cat "$OUT")
+run_capture "$OUT" bash -c "cd '${SWIFT_WS}' && PATH='${SWIFT_FAKE_BIN}:${PATH}' FAKE_SWIFT_MODE=zero '${VERIFY}'"
+T31_ZERO_RC=$LAST_RC
+T31_ZERO_OUT=$(cat "$OUT")
+if [ "$T31_XC_RC" -eq 0 ] && printf '%s' "$T31_XC_OUT" | grep -q "Verified total passed tests: 3" \
+  && [ "$T31_ST_RC" -eq 0 ] && printf '%s' "$T31_ST_OUT" | grep -q "Verified total passed tests: 2" \
+  && [ "$T31_ZERO_RC" -ne 0 ] && printf '%s' "$T31_ZERO_OUT" | grep -q "\[VERIFICATION_FAILURE\]" \
+  && printf '%s' "$T31_ZERO_OUT" | grep -q "0 tests were executed"; then
+  pass "T31 Swift preset XCTest pass, Swift Testing pass, and 0-test rejection"
+else
+  fail "T31 Swift preset" "xc_rc=${T31_XC_RC} st_rc=${T31_ST_RC} zero_rc=${T31_ZERO_RC} xc_out=${T31_XC_OUT} st_out=${T31_ST_OUT} zero_out=${T31_ZERO_OUT}"
+fi
+
+# T32: Swift PascalCase guards in reset_impl.sh and pre_tool_guard.sh
+SWIFT_GUARD_WS="${TMP}/swift-guard-ws"
+mkdir -p "${SWIFT_GUARD_WS}/Sources/Dict" "${SWIFT_GUARD_WS}/Tests/DictTests"
+printf 'import Foundation\n' > "${SWIFT_GUARD_WS}/Sources/Dict/DictionarySuggestionSpec.swift"
+printf 'import Foundation\n' > "${SWIFT_GUARD_WS}/Sources/Dict/DictionarySuggestionConformance.swift"
+printf 'import XCTest\n' > "${SWIFT_GUARD_WS}/Tests/DictTests/DictionarySuggestionTests.swift"
+printf 'import Foundation\n' > "${SWIFT_GUARD_WS}/Sources/Dict/DictionarySuggestionPolicy.swift"
+git_init_commit "$SWIFT_GUARD_WS"
+
+run_capture "$OUT" "$RESET" "${SWIFT_GUARD_WS}/Sources/Dict/DictionarySuggestionSpec.swift"
+T32_R_SPEC=$LAST_RC
+run_capture "$OUT" "$RESET" "${SWIFT_GUARD_WS}/Sources/Dict/DictionarySuggestionConformance.swift"
+T32_R_CONF=$LAST_RC
+run_capture "$OUT" "$RESET" "${SWIFT_GUARD_WS}/Tests/DictTests/DictionarySuggestionTests.swift"
+T32_R_TEST=$LAST_RC
+run_capture "$OUT" bash -c "cd '${SWIFT_GUARD_WS}' && '${GUARD}' 'Sources/Dict/DictionarySuggestionSpec.swift'"
+T32_G_SPEC=$LAST_RC
+run_capture "$OUT" bash -c "cd '${SWIFT_GUARD_WS}' && '${GUARD}' 'Sources/Dict/DictionarySuggestionConformance.swift'"
+T32_G_CONF=$LAST_RC
+run_capture "$OUT" bash -c "cd '${SWIFT_GUARD_WS}' && '${GUARD}' 'Tests/DictTests/DictionarySuggestionTests.swift'"
+T32_G_TEST=$LAST_RC
+run_capture "$OUT" bash -c "cd '${SWIFT_GUARD_WS}' && '${GUARD}' 'Sources/Dict/DictionarySuggestionPolicy.swift'"
+T32_G_IMPL=$LAST_RC
+run_capture "$OUT" "$RESET" "${SWIFT_GUARD_WS}/Sources/Dict/DictionarySuggestionPolicy.swift"
+T32_R_IMPL=$LAST_RC
+if [ "$T32_R_SPEC" -ne 0 ] && [ "$T32_R_CONF" -ne 0 ] && [ "$T32_R_TEST" -ne 0 ] \
+  && [ "$T32_G_SPEC" -eq 2 ] && [ "$T32_G_CONF" -eq 2 ] && [ "$T32_G_TEST" -eq 2 ] \
+  && [ "$T32_G_IMPL" -eq 0 ] && [ "$T32_R_IMPL" -eq 0 ] \
+  && grep -q "REGENERATION TARGET" "${SWIFT_GUARD_WS}/Sources/Dict/DictionarySuggestionPolicy.swift"; then
+  pass "T32 Swift PascalCase guards in reset_impl.sh and pre_tool_guard.sh"
+else
+  fail "T32 Swift PascalCase guards" "r_spec=${T32_R_SPEC} r_conf=${T32_R_CONF} r_test=${T32_R_TEST} g_spec=${T32_G_SPEC} g_conf=${T32_G_CONF} g_test=${T32_G_TEST} g_impl=${T32_G_IMPL} r_impl=${T32_R_IMPL}"
+fi
+
+# T33 & T34: codegraph_scope = "slice" with real codegraphen
+if command -v codegraphen >/dev/null 2>&1; then
+  SLICE_WS="${TMP}/rust-slice"
+  cp -R "$RUST_WS" "$SLICE_WS"
+  rm -rf "${SLICE_WS}/.git" "${SLICE_WS}/.codegraphen"
+  mkdir -p "${SLICE_WS}/legacy"
+  cat <<'EOF' > "${SLICE_WS}/legacy/legacy_cycle.rs"
+pub fn legacy_a() {
+    legacy_b();
+}
+
+pub fn legacy_b() {
+    legacy_a();
+}
+EOF
+  cat <<'EOF' > "${SLICE_WS}/bodd.toml"
+lang = "rust"
+
+[boundary]
+spec_paths = [
+  "crates/*-spec/",
+  "crates/*-impl/tests/",
+]
+
+[volatile]
+impl_paths = [
+  "crates/*-impl/src/",
+]
+
+[gates]
+forbid = [
+  "sym:crates/demo-impl/src/lib.rs:function:pure_step=>sym:crates/demo-impl/src/lib.rs:function:side_effect_step",
+]
+codegraph_scope = "slice"
+skip_codegraph = false
+EOF
+  git_init_commit "$SLICE_WS"
+
+  # Repo mode fails on legacy cycle; slice mode passes, ignores legacy cycle, and verifies forbid
+  run_capture "$OUT" bash -c "cd '${SLICE_WS}' && CODEGRAPH_SCOPE=repo '${VERIFY}'"
+  T33_REPO_RC=$LAST_RC
+  T33_REPO_OUT=$(cat "$OUT")
+  run_capture "$OUT" bash -c "cd '${SLICE_WS}' && '${VERIFY}'"
+  T33_SLICE_RC=$LAST_RC
+  T33_SLICE_OUT=$(cat "$OUT")
+  if [ "$T33_REPO_RC" -ne 0 ] && printf '%s' "$T33_REPO_OUT" | grep -q "Directed dependency cycle detected" \
+    && [ "$T33_SLICE_RC" -eq 0 ] \
+    && printf '%s' "$T33_SLICE_OUT" | grep -Eq "Using native codegraphen --path scoping|Ignored 1 pre-existing out-of-slice cycle\(s\)" \
+    && printf '%s' "$T33_SLICE_OUT" | grep -q "verify OK (safe)"; then
+    pass "T33 codegraph_scope=slice ignores out-of-slice cycle and keeps forbid active"
+  else
+    fail "T33 codegraph_scope=slice" "repo_rc=${T33_REPO_RC} slice_rc=${T33_SLICE_RC} repo_out=$(printf '%s' "$T33_REPO_OUT" | tail -n 8) slice_out=$(printf '%s' "$T33_SLICE_OUT" | tail -n 10)"
+  fi
+
+  # T34(a): in-slice cycle fails under codegraph_scope=slice
+  cat <<'EOF' >> "${SLICE_WS}/crates/demo-impl/src/lib.rs"
+
+#[allow(dead_code)]
+fn slice_cyc_a(n: u64) -> u64 {
+    if n > 0 { slice_cyc_b(n - 1) } else { 0 }
+}
+
+#[allow(dead_code)]
+fn slice_cyc_b(n: u64) -> u64 {
+    if n > 0 { slice_cyc_a(n - 1) } else { 0 }
+}
+EOF
+  run_capture "$OUT" bash -c "cd '${SLICE_WS}' && '${VERIFY}'"
+  T34A_RC=$LAST_RC
+  T34A_OUT=$(cat "$OUT")
+
+  # T34(b): revert lib.rs and fail on unsafe [gates] forbid rule under codegraph_scope=slice
+  git -C "$SLICE_WS" checkout -q -- crates/demo-impl/src/lib.rs
+  cat <<'EOF' > "${SLICE_WS}/bodd.toml"
+lang = "rust"
+
+[boundary]
+spec_paths = [
+  "crates/*-spec/",
+  "crates/*-impl/tests/",
+]
+
+[volatile]
+impl_paths = [
+  "crates/*-impl/src/",
+]
+
+[gates]
+forbid = [
+  "sym:crates/demo-impl/src/lib.rs:method:DefaultCalc[Calc]::compute=>sym:crates/demo-impl/src/lib.rs:function:side_effect_step",
+]
+codegraph_scope = "slice"
+skip_codegraph = false
+EOF
+  run_capture "$OUT" bash -c "cd '${SLICE_WS}' && '${VERIFY}'"
+  T34B_RC=$LAST_RC
+  T34B_OUT=$(cat "$OUT")
+
+  if [ "$T34A_RC" -ne 0 ] \
+    && printf '%s' "$T34A_OUT" | grep -q "\[VERIFICATION_FAILURE\]" \
+    && printf '%s' "$T34A_OUT" | grep -q "Directed dependency cycle intersecting slice detected" \
+    && [ "$T34B_RC" -ne 0 ] \
+    && printf '%s' "$T34B_OUT" | grep -q "\[VERIFICATION_FAILURE\]" \
+    && printf '%s' "$T34B_OUT" | grep -q "Forbidden call path detected"; then
+    pass "T34 codegraph_scope=slice rejects in-slice cycle and unsafe forbid rule"
+  else
+    fail "T34 codegraph_scope=slice rejections" "a_rc=${T34A_RC} b_rc=${T34B_RC} a_out=$(printf '%s' "$T34A_OUT" | tail -n 10) b_out=$(printf '%s' "$T34B_OUT" | tail -n 10)"
+  fi
+else
+  skip "T33 codegraph_scope=slice (codegraphen not installed)"
+  skip "T34 codegraph_scope=slice rejections (codegraphen not installed)"
+fi
+
+# T35: Invalid CODEGRAPH_SCOPE fails with [ENV_ERROR]
+run_capture "$OUT" bash -c "cd '${RUST_MANIFEST}' && CODEGRAPH_SCOPE=bogus '${VERIFY}'"
+T35_RC=$LAST_RC
+T35_OUT=$(cat "$OUT")
+if [ "$T35_RC" -ne 0 ] && printf '%s' "$T35_OUT" | grep -q "\[ENV_ERROR\]" && printf '%s' "$T35_OUT" | grep -q "Invalid codegraph_scope"; then
+  pass "T35 invalid CODEGRAPH_SCOPE reports ENV_ERROR"
+else
+  fail "T35 invalid CODEGRAPH_SCOPE reports ENV_ERROR" "rc=${T35_RC} out=${T35_OUT}"
+fi
+
+# T36: CODEGRAPH_SCOPE_MODE validation + intersecting vs closed (when codegraphen supports --scope-mode)
+run_capture "$OUT" bash -c "cd '${RUST_MANIFEST}' && CODEGRAPH_SCOPE_MODE=bogus '${VERIFY}'"
+T36_BAD_RC=$LAST_RC
+T36_BAD_OUT=$(cat "$OUT")
+T36_OK=1
+T36_DETAIL=""
+if [ "$T36_BAD_RC" -eq 0 ] || ! printf '%s' "$T36_BAD_OUT" | grep -q "\[ENV_ERROR\]" || ! printf '%s' "$T36_BAD_OUT" | grep -q "Invalid codegraph_scope_mode"; then
+  T36_OK=0
+  T36_DETAIL="bad_rc=${T36_BAD_RC} bad_out=${T36_BAD_OUT}"
+fi
+
+if [ "$T36_OK" -eq 1 ] && command -v codegraphen >/dev/null 2>&1 && codegraphen cycles --help 2>&1 | grep -q -- '--scope-mode'; then
+  SCOPE_MODE_WS="${TMP}/rust-scope-mode"
+  cp -R "$RUST_WS" "$SCOPE_MODE_WS"
+  rm -rf "${SCOPE_MODE_WS}/.git" "${SCOPE_MODE_WS}/.codegraphen"
+  cat <<'EOF' > "${SCOPE_MODE_WS}/crates/demo-impl/src/outside.rs"
+#[allow(dead_code)]
+pub fn bridge_out(n: u64) -> u64 {
+    if n > 0 { crate::bridge_in(n - 1) } else { 0 }
+}
+EOF
+  cat <<'EOF' >> "${SCOPE_MODE_WS}/crates/demo-impl/src/lib.rs"
+
+mod outside;
+
+#[allow(dead_code)]
+pub(crate) fn bridge_in(n: u64) -> u64 {
+    if n > 0 { outside::bridge_out(n - 1) } else { 0 }
+}
+EOF
+  cat <<'EOF' > "${SCOPE_MODE_WS}/bodd.toml"
+lang = "rust"
+
+[boundary]
+spec_paths = [
+  "crates/*-spec/",
+  "crates/*-impl/tests/",
+]
+
+[volatile]
+impl_paths = [
+  "crates/*-impl/src/",
+]
+
+[gates]
+codegraph_scope = "slice"
+scope_paths = [
+  "crates/demo-spec/",
+  "crates/demo-impl/src/lib.rs",
+]
+skip_codegraph = false
+EOF
+  git_init_commit "$SCOPE_MODE_WS"
+
+  run_capture "$OUT" bash -c "cd '${SCOPE_MODE_WS}' && CODEGRAPH_SCOPE_MODE=intersecting '${VERIFY}'"
+  T36_INT_RC=$LAST_RC
+  T36_INT_OUT=$(cat "$OUT")
+  run_capture "$OUT" bash -c "cd '${SCOPE_MODE_WS}' && CODEGRAPH_SCOPE_MODE=closed '${VERIFY}'"
+  T36_CLS_RC=$LAST_RC
+  T36_CLS_OUT=$(cat "$OUT")
+  if [ "$T36_INT_RC" -eq 0 ] || ! printf '%s' "$T36_INT_OUT" | grep -q "\[VERIFICATION_FAILURE\]" || [ "$T36_CLS_RC" -ne 0 ]; then
+    T36_OK=0
+    T36_DETAIL="int_rc=${T36_INT_RC} cls_rc=${T36_CLS_RC} int_out=$(printf '%s' "$T36_INT_OUT" | tail -n 10) cls_out=$(printf '%s' "$T36_CLS_OUT" | tail -n 10)"
+  fi
+fi
+
+if [ "$T36_OK" -eq 1 ]; then
+  if command -v codegraphen >/dev/null 2>&1 && codegraphen cycles --help 2>&1 | grep -q -- '--scope-mode'; then
+    pass "T36 CODEGRAPH_SCOPE_MODE validation and intersecting vs closed"
+  else
+    pass "T36 CODEGRAPH_SCOPE_MODE validation (native --scope-mode unavailable in installed codegraphen)"
+  fi
+else
+  fail "T36 CODEGRAPH_SCOPE_MODE" "$T36_DETAIL"
+fi
+
 echo "----------------------------------------"
 printf 'Summary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

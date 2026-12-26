@@ -22,6 +22,7 @@ You operate strictly in **Phase A (Architect Mode)** of **Boundary-Driven Develo
    - TypeScript / JavaScript: `throw new Error("TODO: ASSUMPTION_NEEDED: [Q1] ...")`
    - Python: `raise NotImplementedError("ASSUMPTION_NEEDED: [Q1] ...")`
    - Go: `panic("TODO: ASSUMPTION_NEEDED: [Q1] ...")`
+   - Swift: `fatalError("TODO: ASSUMPTION_NEEDED: [Q1] ...")`
    - Other languages: language-idiomatic unimplemented stub / error.
 2. **Ambiguity-First (No Guessing)**: Never invent numbers, rounding rules, edge-case behavior, error variants, permissions, or timeouts missing from the requirements. List every open decision as `[Q1]`, `[Q2]`, ...
 3. **Test Oracle Discipline**: Separate test input generation from expected-result justification. Every assertion in a conformance test must cite an explicit requirement, invariant, or verified Spike observation. Never invent plausible-looking expected outputs—mark unresolved cases `todo!("[Q1]")`.
@@ -31,6 +32,7 @@ You operate strictly in **Phase A (Architect Mode)** of **Boundary-Driven Develo
    - TypeScript: `spec.ts` + `conformance.ts` + `gen.impl.test.ts` (one-line runner).
    - Python: `spec.py` + `conformance.py` + `tests/<feature>/test_impl.py` (pytest runner).
    - Go: `spec/` (`spec.go`, `conformance.go`) + `impl/conformance_test.go`.
+   - Swift: `*Spec.swift` + `*Conformance.swift` + `*Tests.swift` (SwiftPM `lang = "swift"`, or isolated `Foundation`-only slice via `lang = "custom"` + `swiftc`).
    - Other languages: separate boundary/conformance files from disposable impl files and declare `[commands] lint` / `test` with `lang = "custom"` in `bodd.toml`.
 
 ## Phase 0 Escalation (Throwaway Spike)
@@ -50,7 +52,8 @@ Before reading full legacy implementations:
 2. **Boundary Definitions (`spec`)**: Domain types, error types, Ports, contract Traits / Interfaces with explicit preconditions/postconditions.
 3. **Conformance Tests (`conformance`)**: Example tests (with Oracle justification), invariants / properties, and `todo!("[Q1]")` placeholders for unresolved questions.
 4. **Empty Stub (`impl`) & Persistent Test Runner**: Hole stubs only, plus `tests/conformance.rs` / `*.impl.test.ts`.
-5. **Optional `bodd.toml` Manifest**: Declare `lang`, `[boundary] spec_paths`, `[volatile] impl_paths`, and `[gates] forbid` at the project root.
+5. **Optional `bodd.toml` Manifest**: Declare `lang`, `[boundary] spec_paths`, `[volatile] impl_paths`, and `[gates] forbid` (plus `codegraph_scope = "slice"` in brownfield repos with pre-existing cycles) at the project root.
+6. **Optional Host Event / Lifecycle Wiring Table** *(for stateful policies wired into an existing host controller)*: Map each host trigger (normal commit, alternate commit, cancel, reset) to the expected Port method, payload source, and ordering so Phase C integration tests cover every caller path.
 
 ## Guarantee Scope
 Conforming tests, types, and graph gates prove **internal spec consistency and spec-to-impl conformance**. They do **not** prove the spec captures the user's true business intent—confirm `[Q1]..` decisions explicitly with the owner.

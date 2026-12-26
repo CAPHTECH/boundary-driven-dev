@@ -4,7 +4,7 @@ set -euo pipefail
 # Phase B (Implementation & Regeneration Mode) verification gate.
 # Run from the target project root directory.
 # Usage:
-#   <skill-dir>/scripts/verify_boundary.sh [--manifest <path>] [rust|ts|python|go|custom] [spec_path_glob...]
+#   <skill-dir>/scripts/verify_boundary.sh [--manifest <path>] [rust|ts|python|go|swift|custom] [spec_path_glob...]
 # Examples:
 #   <skill-dir>/scripts/verify_boundary.sh                                        # reads ./bodd.toml
 #   <skill-dir>/scripts/verify_boundary.sh --manifest path/to/bodd.toml
@@ -12,6 +12,7 @@ set -euo pipefail
 #   <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
 #   <skill-dir>/scripts/verify_boundary.sh python "src/**/spec.py" "src/**/conformance.py" "tests/**/test_*.py"
 #   <skill-dir>/scripts/verify_boundary.sh go "pkg/spec/" "pkg/impl/*_test.go"
+#   <skill-dir>/scripts/verify_boundary.sh swift "Sources/*Spec/" "Tests/"
 #
 # In bodd.toml, [commands] lint and [commands] test override preset commands for any language
 # (and are used for lang = "custom").
@@ -19,6 +20,12 @@ set -euo pipefail
 # Environment variables:
 #   SKIP_CODEGRAPH=1|0      Explicitly skip (1) or force (0) Step [4/4] codegraphen gate
 #                           (overrides [gates] skip_codegraph in bodd.toml)
+#   CODEGRAPH_SCOPE=repo|slice
+#                           Scope Step [4/4] cycles/audit to the whole repo (default) or to the slice
+#                           (overrides [gates] codegraph_scope in bodd.toml)
+#   CODEGRAPH_SCOPE_MODE=intersecting|closed
+#                           Match mode when CODEGRAPH_SCOPE=slice and codegraphen supports --scope-mode
+#                           (v0.17.0+; overrides [gates] codegraph_scope_mode in bodd.toml; default: intersecting)
 #   CODEGRAPH_FORBID="..."  Verify forbidden call paths given as "from=>target" pairs (newline- or ;-separated)
 #                           (merged with [gates] forbid in bodd.toml when both are set)
 
@@ -183,6 +190,107 @@ toml_array() {
   ' "$file"
 }
 
+match_glob() {
+  local path="$1" raw_pat="$2"
+  local pat="${raw_pat#./}"
+  local bash_pat=""
+  if [[ "$pat" == */ ]]; then
+    bash_pat="${pat//\*\*/*}*"
+    # shellcheck disable=SC2053
+    if [[ "$path" == $bash_pat ]]; then
+      return 0
+    fi
+    if [[ "$pat" == *"**/"* ]]; then
+      local collapsed="${pat//\*\*\//}"
+      bash_pat="${collapsed//\*\*/*}*"
+      # shellcheck disable=SC2053
+      if [[ "$path" == $bash_pat ]]; then
+        return 0
+      fi
+    fi
+  else
+    bash_pat="${pat//\*\*/*}"
+    # shellcheck disable=SC2053
+    if [[ "$path" == $bash_pat ]] || [[ "$path" == $bash_pat/* ]]; then
+      return 0
+    fi
+    if [[ "$pat" == *"**/"* ]]; then
+      local collapsed="${pat//\*\*\//}"
+      bash_pat="${collapsed//\*\*/*}"
+      # shellcheck disable=SC2053
+      if [[ "$path" == $bash_pat ]] || [[ "$path" == $bash_pat/* ]]; then
+        return 0
+      fi
+    fi
+  fi
+  return 1
+}
+
+extract_cycle_paths() {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import json, sys
+raw = sys.stdin.read().strip()
+if not raw:
+    sys.exit(0)
+data = json.loads(raw)
+if not isinstance(data, list):
+    sys.exit(0)
+for cycle in data:
+    paths = []
+    seen = set()
+    if isinstance(cycle, dict):
+        for sym in cycle.get("vertex_cell_ids") or []:
+            if isinstance(sym, str) and sym.startswith("sym:"):
+                parts = sym.split(":", 2)
+                if len(parts) >= 2 and parts[1] and parts[1] not in seen:
+                    seen.add(parts[1])
+                    paths.append(parts[1])
+    if paths:
+        print("\t".join(paths))
+    else:
+        print("<unknown>")
+'
+  else
+    awk '
+      function flush_cycle(    out, p) {
+        if (!in_cycle) return
+        out = ""
+        for (p in seen) {
+          if (out == "") out = p
+          else out = out "\t" p
+        }
+        if (out == "") out = "<unknown>"
+        print out
+        delete seen
+        in_cycle = 0
+        in_verts = 0
+      }
+      {
+        if ($0 ~ /"vertex_cell_ids"/) {
+          flush_cycle()
+          in_cycle = 1
+          in_verts = 1
+        }
+        if (in_verts) {
+          line = $0
+          while (match(line, /"sym:[^":]+:/)) {
+            token = substr(line, RSTART + 5, RLENGTH - 6)
+            if (token != "") seen[token] = 1
+            line = substr(line, RSTART + RLENGTH)
+          }
+          if ($0 ~ /\]/) {
+            in_verts = 0
+          }
+        }
+      }
+      END {
+        flush_cycle()
+      }
+    '
+  fi
+}
+
 MANIFEST_PATH=""
 EXPLICIT_MANIFEST=0
 POSITIONAL=()
@@ -271,6 +379,55 @@ elif [ -n "$MANIFEST_FORBID" ]; then
   EFFECTIVE_FORBID="$MANIFEST_FORBID"
 else
   EFFECTIVE_FORBID="${CODEGRAPH_FORBID:-}"
+fi
+
+EFFECTIVE_CODEGRAPH_SCOPE=""
+if [ -n "${CODEGRAPH_SCOPE+x}" ] && [ -n "${CODEGRAPH_SCOPE}" ]; then
+  EFFECTIVE_CODEGRAPH_SCOPE="$CODEGRAPH_SCOPE"
+elif [ -n "$MANIFEST_PATH" ]; then
+  MANIFEST_SCOPE=$(toml_scalar "$MANIFEST_PATH" "gates" "codegraph_scope")
+  if [ -n "$MANIFEST_SCOPE" ]; then
+    EFFECTIVE_CODEGRAPH_SCOPE="$MANIFEST_SCOPE"
+  else
+    EFFECTIVE_CODEGRAPH_SCOPE="repo"
+  fi
+else
+  EFFECTIVE_CODEGRAPH_SCOPE="repo"
+fi
+
+if [ "$EFFECTIVE_CODEGRAPH_SCOPE" != "repo" ] && [ "$EFFECTIVE_CODEGRAPH_SCOPE" != "slice" ]; then
+  echo "ERROR [ENV_ERROR]: Invalid codegraph_scope '${EFFECTIVE_CODEGRAPH_SCOPE}'. Use 'repo' or 'slice'." >&2
+  exit 1
+fi
+
+EFFECTIVE_CODEGRAPH_SCOPE_MODE=""
+if [ -n "${CODEGRAPH_SCOPE_MODE+x}" ] && [ -n "${CODEGRAPH_SCOPE_MODE}" ]; then
+  EFFECTIVE_CODEGRAPH_SCOPE_MODE="$CODEGRAPH_SCOPE_MODE"
+elif [ -n "$MANIFEST_PATH" ]; then
+  MANIFEST_SCOPE_MODE=$(toml_scalar "$MANIFEST_PATH" "gates" "codegraph_scope_mode")
+  if [ -n "$MANIFEST_SCOPE_MODE" ]; then
+    EFFECTIVE_CODEGRAPH_SCOPE_MODE="$MANIFEST_SCOPE_MODE"
+  else
+    EFFECTIVE_CODEGRAPH_SCOPE_MODE="intersecting"
+  fi
+else
+  EFFECTIVE_CODEGRAPH_SCOPE_MODE="intersecting"
+fi
+
+if [ "$EFFECTIVE_CODEGRAPH_SCOPE_MODE" != "intersecting" ] && [ "$EFFECTIVE_CODEGRAPH_SCOPE_MODE" != "closed" ]; then
+  echo "ERROR [ENV_ERROR]: Invalid codegraph_scope_mode '${EFFECTIVE_CODEGRAPH_SCOPE_MODE}'. Use 'intersecting' or 'closed'." >&2
+  exit 1
+fi
+
+MANIFEST_SCOPE_PATHS=()
+MANIFEST_IMPL_PATHS=()
+if [ -n "$MANIFEST_PATH" ]; then
+  while IFS= read -r SCOPE_ITEM; do
+    [ -n "$SCOPE_ITEM" ] && MANIFEST_SCOPE_PATHS+=("$SCOPE_ITEM")
+  done < <(toml_array "$MANIFEST_PATH" "gates" "scope_paths")
+  while IFS= read -r IMPL_ITEM; do
+    [ -n "$IMPL_ITEM" ] && MANIFEST_IMPL_PATHS+=("$IMPL_ITEM")
+  done < <(toml_array "$MANIFEST_PATH" "volatile" "impl_paths")
 fi
 
 echo "==> [1/4] Checking boundary integrity (spec files must be unmodified)..."
@@ -499,6 +656,61 @@ case "$LANG_MODE" in
       echo "    Verified total passed tests: $TOTAL_PASSED"
     fi
     ;;
+  swift)
+    if [ -n "$MANIFEST_LINT_CMD" ]; then
+      echo "==> [2/4] Running custom lint command..."
+      bash -c "$MANIFEST_LINT_CMD"
+    else
+      if ! command -v swift >/dev/null 2>&1; then
+        echo "ERROR [ENV_ERROR]: swift CLI not found in PATH." >&2
+        exit 1
+      fi
+      echo "==> [2/4] Running swift build --build-tests..."
+      swift build --build-tests
+    fi
+    if [ -n "$MANIFEST_TEST_CMD" ]; then
+      echo "==> [3/4] Running custom test command..."
+      bash -c "$MANIFEST_TEST_CMD"
+    else
+      if ! command -v swift >/dev/null 2>&1; then
+        echo "ERROR [ENV_ERROR]: swift CLI not found in PATH." >&2
+        exit 1
+      fi
+      echo "==> [3/4] Running Swift conformance & unit tests..."
+      TMP_TEST_OUT=$(mktemp)
+      trap 'rm -f "$TMP_TEST_OUT"' EXIT
+      set +e
+      swift test 2>&1 | tee "$TMP_TEST_OUT"
+      TEST_RC="${PIPESTATUS[0]}"
+      set -e
+      if [ "$TEST_RC" -ne 0 ]; then
+        exit "$TEST_RC"
+      fi
+      TOTAL_PASSED=$(awk '
+        /Executed [0-9]+ tests?,/ {
+          for (i = 1; i <= NF; i++) {
+            if ($i == "Executed" && (i + 1) <= NF) {
+              n = $(i + 1) + 0
+              if (n > xctest_max) xctest_max = n
+            }
+          }
+        }
+        /Test run with [0-9]+ tests?/ {
+          for (i = 1; i <= NF; i++) {
+            if ($i == "with" && (i + 1) <= NF && $(i + 2) ~ /^tests?/) {
+              st_sum += $(i + 1) + 0
+            }
+          }
+        }
+        END { print xctest_max + st_sum + 0 }
+      ' "$TMP_TEST_OUT")
+      if [ "$TOTAL_PASSED" -eq 0 ]; then
+        echo "ERROR [VERIFICATION_FAILURE]: 0 tests were executed! Ensure conformance tests are wired in Tests/." >&2
+        exit 1
+      fi
+      echo "    Verified total passed tests: $TOTAL_PASSED"
+    fi
+    ;;
   custom)
     if [ -n "$MANIFEST_LINT_CMD" ]; then
       echo "==> [2/4] Running custom lint command..."
@@ -514,7 +726,7 @@ case "$LANG_MODE" in
     bash -c "$MANIFEST_TEST_CMD"
     ;;
   *)
-    echo "ERROR [ENV_ERROR]: Unknown language mode '$LANG_MODE'. Use 'rust', 'ts', 'python', 'go', or 'custom'." >&2
+    echo "ERROR [ENV_ERROR]: Unknown language mode '$LANG_MODE'. Use 'rust', 'ts', 'python', 'go', 'swift', or 'custom'." >&2
     exit 1
     ;;
 esac
@@ -527,21 +739,147 @@ elif ! command -v codegraphen >/dev/null 2>&1; then
 else
   codegraphen sync . --json >/dev/null
 
-  CYCLES_JSON=$(codegraphen cycles --repo . --json)
-  CYCLES_COMPACT=$(printf '%s' "$CYCLES_JSON" | tr -d '[:space:]')
-  if [ "$CYCLES_COMPACT" != "[]" ]; then
-    echo "ERROR [VERIFICATION_FAILURE]: Directed dependency cycle detected by codegraphen!" >&2
-    codegraphen cycles --repo . >&2
-    exit 1
-  fi
+  if [ "$EFFECTIVE_CODEGRAPH_SCOPE" = "slice" ]; then
+    SLICE_PATTERNS=()
+    if [ "${#MANIFEST_SCOPE_PATHS[@]}" -gt 0 ]; then
+      for RAW_PAT in "${MANIFEST_SCOPE_PATHS[@]}"; do
+        CLEAN_PAT="${RAW_PAT#:(glob)}"
+        [ -z "$CLEAN_PAT" ] && continue
+        [ "$CLEAN_PAT" = "bodd.toml" ] && continue
+        SLICE_PATTERNS+=("$CLEAN_PAT")
+      done
+    else
+      for RAW_PAT in "${SPEC_ARGS[@]}" "${MANIFEST_IMPL_PATHS[@]}"; do
+        CLEAN_PAT="${RAW_PAT#:(glob)}"
+        [ -z "$CLEAN_PAT" ] && continue
+        [ "$CLEAN_PAT" = "bodd.toml" ] && continue
+        SLICE_PATTERNS+=("$CLEAN_PAT")
+      done
+    fi
 
-  AUDIT_JSON=$(codegraphen audit --repo . --json)
-  if ! printf '%s' "$AUDIT_JSON" | grep -Eq '"layer_order_violations"[[:space:]]*:[[:space:]]*0([^0-9]|$)'; then
-    echo "ERROR [VERIFICATION_FAILURE]: Layer order violation detected by codegraphen audit!" >&2
-    codegraphen audit --repo . >&2
-    exit 1
+    if [ "${#SLICE_PATTERNS[@]}" -eq 0 ]; then
+      echo "ERROR [ENV_ERROR]: codegraph_scope='slice' requires [gates] scope_paths or [boundary] spec_paths / [volatile] impl_paths." >&2
+      exit 1
+    fi
+
+    PATH_FLAGS=()
+    for SLICE_PAT in "${SLICE_PATTERNS[@]}"; do
+      PATH_FLAGS+=(--path "$SLICE_PAT")
+    done
+
+    CYCLES_HAS_PATH=0
+    if codegraphen cycles --help 2>&1 | grep -q -- '--path'; then
+      CYCLES_HAS_PATH=1
+    fi
+    CYCLES_HAS_SCOPE_MODE=0
+    if codegraphen cycles --help 2>&1 | grep -q -- '--scope-mode'; then
+      CYCLES_HAS_SCOPE_MODE=1
+    fi
+    AUDIT_HAS_PATH=0
+    if codegraphen audit --help 2>&1 | grep -q -- '--path'; then
+      AUDIT_HAS_PATH=1
+    fi
+    AUDIT_HAS_SCOPE_MODE=0
+    if codegraphen audit --help 2>&1 | grep -q -- '--scope-mode'; then
+      AUDIT_HAS_SCOPE_MODE=1
+    fi
+
+    CYCLES_SCOPE_FLAGS=("${PATH_FLAGS[@]}")
+    if [ "$CYCLES_HAS_SCOPE_MODE" -eq 1 ]; then
+      CYCLES_SCOPE_FLAGS+=(--scope-mode "$EFFECTIVE_CODEGRAPH_SCOPE_MODE")
+    fi
+    AUDIT_SCOPE_FLAGS=("${PATH_FLAGS[@]}")
+    if [ "$AUDIT_HAS_SCOPE_MODE" -eq 1 ]; then
+      AUDIT_SCOPE_FLAGS+=(--scope-mode "$EFFECTIVE_CODEGRAPH_SCOPE_MODE")
+    fi
+
+    if [ "$CYCLES_HAS_PATH" -eq 1 ]; then
+      echo "    INFO: Using native codegraphen --path scoping (codegraph_scope=slice, scope_mode=${EFFECTIVE_CODEGRAPH_SCOPE_MODE})."
+      CYCLES_JSON=$(codegraphen cycles --repo . "${CYCLES_SCOPE_FLAGS[@]}" --json)
+      CYCLES_COMPACT=$(printf '%s' "$CYCLES_JSON" | tr -d '[:space:]')
+      if [ "$CYCLES_COMPACT" != "[]" ]; then
+        echo "ERROR [VERIFICATION_FAILURE]: Directed dependency cycle intersecting slice detected by codegraphen!" >&2
+        codegraphen cycles --repo . "${CYCLES_SCOPE_FLAGS[@]}" >&2
+        exit 1
+      fi
+    else
+      if [ "$EFFECTIVE_CODEGRAPH_SCOPE_MODE" = "closed" ]; then
+        echo "    WARN: codegraph_scope_mode='closed' requires codegraphen v0.17.0+ native --scope-mode; falling back to intersecting cycle filtering." >&2
+      fi
+      CYCLES_JSON=$(codegraphen cycles --repo . --max-cycles 200 --json)
+      TOTAL_CYCLES=0
+      SLICE_CYCLES=0
+      IGNORED_CYCLES=0
+      MATCHING_LINES=()
+      while IFS= read -r CYCLE_LINE; do
+        [ -z "$CYCLE_LINE" ] && continue
+        TOTAL_CYCLES=$((TOTAL_CYCLES + 1))
+        IN_SLICE=0
+        IFS=$'\t' read -r -a CYCLE_FILES <<< "$CYCLE_LINE"
+        for CFILE in "${CYCLE_FILES[@]}"; do
+          for SLICE_PAT in "${SLICE_PATTERNS[@]}"; do
+            if match_glob "$CFILE" "$SLICE_PAT"; then
+              IN_SLICE=1
+              break 2
+            fi
+          done
+        done
+        if [ "$IN_SLICE" -eq 1 ]; then
+          SLICE_CYCLES=$((SLICE_CYCLES + 1))
+          MATCHING_LINES+=("${CYCLE_LINE//$'\t'/, }")
+        else
+          IGNORED_CYCLES=$((IGNORED_CYCLES + 1))
+        fi
+      done < <(printf '%s' "$CYCLES_JSON" | extract_cycle_paths)
+
+      if [ "$SLICE_CYCLES" -gt 0 ]; then
+        echo "ERROR [VERIFICATION_FAILURE]: Directed dependency cycle intersecting slice detected by codegraphen (${SLICE_CYCLES} cycle(s))!" >&2
+        for MLINE in "${MATCHING_LINES[@]}"; do
+          echo "    cycle files: $MLINE" >&2
+        done
+        exit 1
+      fi
+      if [ "$IGNORED_CYCLES" -gt 0 ]; then
+        echo "    INFO: Ignored ${IGNORED_CYCLES} pre-existing out-of-slice cycle(s) (codegraph_scope=slice)."
+      fi
+      if [ "$TOTAL_CYCLES" -ge 200 ]; then
+        echo "    WARN: codegraphen cycles reached --max-cycles 200 cap; slice-scoped cycle check may be incomplete until codegraphen supports native --path (see CAPHTECH/codegraphen#26)." >&2
+      fi
+    fi
+
+    if [ "$AUDIT_HAS_PATH" -eq 1 ]; then
+      AUDIT_JSON=$(codegraphen audit --repo . "${AUDIT_SCOPE_FLAGS[@]}" --json)
+      if ! printf '%s' "$AUDIT_JSON" | grep -Eq '"layer_order_violations"[[:space:]]*:[[:space:]]*0([^0-9]|$)'; then
+        echo "ERROR [VERIFICATION_FAILURE]: Layer order violation detected in slice by codegraphen audit!" >&2
+        codegraphen audit --repo . "${AUDIT_SCOPE_FLAGS[@]}" >&2
+        exit 1
+      fi
+      codegraphen audit --repo . "${AUDIT_SCOPE_FLAGS[@]}" | tail -n 5
+    else
+      AUDIT_JSON=$(codegraphen audit --repo . --json)
+      LAYER_VIOLATIONS=$(printf '%s' "$AUDIT_JSON" | sed -n 's/.*"layer_order_violations"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1 || true)
+      if [ -z "$LAYER_VIOLATIONS" ]; then
+        LAYER_VIOLATIONS="unknown"
+      fi
+      echo "    INFO: codegraph_scope=slice: repo-wide layer_order_violations=${LAYER_VIOLATIONS} (non-blocking until codegraphen supports native --path; see CAPHTECH/codegraphen#26)."
+    fi
+  else
+    CYCLES_JSON=$(codegraphen cycles --repo . --json)
+    CYCLES_COMPACT=$(printf '%s' "$CYCLES_JSON" | tr -d '[:space:]')
+    if [ "$CYCLES_COMPACT" != "[]" ]; then
+      echo "ERROR [VERIFICATION_FAILURE]: Directed dependency cycle detected by codegraphen!" >&2
+      codegraphen cycles --repo . >&2
+      exit 1
+    fi
+
+    AUDIT_JSON=$(codegraphen audit --repo . --json)
+    if ! printf '%s' "$AUDIT_JSON" | grep -Eq '"layer_order_violations"[[:space:]]*:[[:space:]]*0([^0-9]|$)'; then
+      echo "ERROR [VERIFICATION_FAILURE]: Layer order violation detected by codegraphen audit!" >&2
+      codegraphen audit --repo . >&2
+      exit 1
+    fi
+    codegraphen audit --repo . | tail -n 5
   fi
-  codegraphen audit --repo . | tail -n 5
 
   echo "    diff-impact summary:"
   codegraphen diff-impact --repo . --git-diff --summary || true

@@ -182,7 +182,12 @@ is_builtin_protected() {
     || [[ "$check_path" == *.spec.* ]] \
     || [[ "$check_path" == *_test.* ]] \
     || [[ "$check_path" == test_* ]] \
-    || [[ "$check_path" == */test_* ]]; then
+    || [[ "$check_path" == */test_* ]] \
+    || [[ "$check_path" == *Spec.swift ]] \
+    || [[ "$check_path" == *Conformance*.swift ]] \
+    || [[ "$check_path" == *Tests.swift ]] \
+    || [[ "$check_path" == Tests/* ]] \
+    || [[ "$check_path" == */Tests/* ]]; then
     return 0
   fi
   return 1
