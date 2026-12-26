@@ -661,6 +661,84 @@ else
   fail "T25 reset_impl.sh guards test_*.py, *_test.go, and spec/" "py=${T25_PY_TEST_RC} go=${T25_GO_TEST_RC} spec=${T25_SPEC_DIR_RC}"
 fi
 
+# ---------------------------------------------------------------------------
+# Pre-Tool Guard & batch reset tests (T26-T30)
+# ---------------------------------------------------------------------------
+GUARD="${SKILL_DIR}/scripts/pre_tool_guard.sh"
+
+# T26: pre_tool_guard.sh CLI arg blocks spec & bodd.toml (rc=2), allows impl (rc=0)
+run_capture "$OUT" bash -c "cd '${RUST_MANIFEST}' && '${GUARD}' 'crates/demo-spec/src/lib.rs'"
+T26_SPEC_RC=$LAST_RC
+T26_SPEC_OUT=$(cat "$OUT")
+run_capture "$OUT" bash -c "cd '${RUST_MANIFEST}' && '${GUARD}' 'bodd.toml'"
+T26_TOML_RC=$LAST_RC
+T26_TOML_OUT=$(cat "$OUT")
+run_capture "$OUT" bash -c "cd '${RUST_MANIFEST}' && '${GUARD}' 'crates/demo-impl/src/lib.rs'"
+T26_IMPL_RC=$LAST_RC
+if [ "$T26_SPEC_RC" -eq 2 ] && printf '%s' "$T26_SPEC_OUT" | grep -q "\[BOUNDARY_VIOLATION\]" \
+  && [ "$T26_TOML_RC" -eq 2 ] && printf '%s' "$T26_TOML_OUT" | grep -q "\[BOUNDARY_VIOLATION\]" \
+  && [ "$T26_IMPL_RC" -eq 0 ]; then
+  pass "T26 pre_tool_guard.sh CLI arg blocks spec and bodd.toml, allows impl"
+else
+  fail "T26 pre_tool_guard.sh CLI arg blocks spec and bodd.toml, allows impl" "spec=${T26_SPEC_RC} toml=${T26_TOML_RC} impl=${T26_IMPL_RC} spec_out=${T26_SPEC_OUT} toml_out=${T26_TOML_OUT}"
+fi
+
+# T27: pre_tool_guard.sh JSON stdin blocks spec file (rc=2) and allows impl file (rc=0)
+run_capture "$OUT" bash -c "cd '${RUST_MANIFEST}' && printf '{\"tool_input\":{\"file_path\":\"crates/demo-spec/src/lib.rs\"}}' | '${GUARD}'"
+T27_SPEC_RC=$LAST_RC
+T27_SPEC_OUT=$(cat "$OUT")
+run_capture "$OUT" bash -c "cd '${RUST_MANIFEST}' && printf '{\"tool_input\":{\"file_path\":\"crates/demo-impl/src/lib.rs\"}}' | '${GUARD}'"
+T27_IMPL_RC=$LAST_RC
+if [ "$T27_SPEC_RC" -eq 2 ] && printf '%s' "$T27_SPEC_OUT" | grep -q "\[BOUNDARY_VIOLATION\]" \
+  && [ "$T27_IMPL_RC" -eq 0 ]; then
+  pass "T27 pre_tool_guard.sh JSON stdin blocks spec, allows impl"
+else
+  fail "T27 pre_tool_guard.sh JSON stdin blocks spec, allows impl" "spec=${T27_SPEC_RC} impl=${T27_IMPL_RC} out=${T27_SPEC_OUT}"
+fi
+
+# T28: pre_tool_guard.sh allows spec edit when BODD_PHASE=A (rc=0)
+run_capture "$OUT" bash -c "cd '${RUST_MANIFEST}' && BODD_PHASE=A '${GUARD}' 'crates/demo-spec/src/lib.rs'"
+T28_RC=$LAST_RC
+if [ "$T28_RC" -eq 0 ]; then
+  pass "T28 pre_tool_guard.sh allows spec edit when BODD_PHASE=A"
+else
+  fail "T28 pre_tool_guard.sh allows spec edit when BODD_PHASE=A" "rc=${T28_RC} $(cat "$OUT")"
+fi
+
+# T29: reset_impl.sh --all resets volatile impl files while leaving [boundary] spec_paths untouched
+RUST_BATCH="${TMP}/rust-batch"
+cp -R "$RUST_MANIFEST" "$RUST_BATCH"
+rm -rf "${RUST_BATCH}/.git"
+echo "// extra volatile impl" > "${RUST_BATCH}/crates/demo-impl/src/helper.rs"
+git_init_commit "$RUST_BATCH"
+run_capture "$OUT" bash -c "cd '${RUST_BATCH}' && '${RESET}' --all"
+T29_RC=$LAST_RC
+T29_OUT=$(cat "$OUT")
+if [ "$T29_RC" -eq 0 ] \
+  && grep -q "REGENERATION TARGET" "${RUST_BATCH}/crates/demo-impl/src/lib.rs" \
+  && grep -q "REGENERATION TARGET" "${RUST_BATCH}/crates/demo-impl/src/helper.rs" \
+  && grep -q "^// custom contract$" "${RUST_BATCH}/crates/demo-impl/src/custom_contract.rs" \
+  && grep -q "pub trait Calc" "${RUST_BATCH}/crates/demo-spec/src/lib.rs"; then
+  pass "T29 reset_impl.sh --all resets volatile impl and protects boundary paths"
+else
+  fail "T29 reset_impl.sh --all resets volatile impl and protects boundary paths" "rc=${T29_RC} out=${T29_OUT}"
+fi
+
+# T30: reset_impl.sh --all without bodd.toml reports [ENV_ERROR] (rc=1) and bash -n passes on all scripts
+NO_MANIFEST_DIR="${TMP}/no-manifest"
+mkdir -p "$NO_MANIFEST_DIR"
+run_capture "$OUT" bash -c "cd '${NO_MANIFEST_DIR}' && '${RESET}' --all"
+T30_MISS_RC=$LAST_RC
+T30_MISS_OUT=$(cat "$OUT")
+run_capture "$OUT" bash -c "bash -n '${VERIFY}' && bash -n '${RESET}' && bash -n '${GUARD}' && bash -n '${REPO_ROOT}/tests/test_scripts.sh'"
+T30_SYNTAX_RC=$LAST_RC
+if [ "$T30_MISS_RC" -eq 1 ] && printf '%s' "$T30_MISS_OUT" | grep -q "\[ENV_ERROR\]" \
+  && [ "$T30_SYNTAX_RC" -eq 0 ]; then
+  pass "T30 reset_impl.sh --all missing bodd.toml ENV_ERROR and bash -n check"
+else
+  fail "T30 reset_impl.sh --all missing bodd.toml ENV_ERROR and bash -n check" "miss_rc=${T30_MISS_RC} syntax_rc=${T30_SYNTAX_RC} out=${T30_MISS_OUT}"
+fi
+
 echo "----------------------------------------"
 printf 'Summary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
