@@ -1,0 +1,15 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell script syntax
+        run: bash -n scripts/verify_boundary.sh scripts/reset_impl.sh tests/test_scripts.sh
+      - name: Run regression self-tests
+        run: ./tests/test_scripts.sh
