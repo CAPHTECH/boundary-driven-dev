@@ -1,0 +1,1021 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BoDD — 境界駆動開発 | 永続する境界、使い捨ての実装</title>
+  <meta name="description" content="境界駆動開発（BoDD: Boundary-Driven Development）。型・Port・conformance test という永続境界と、いつでも Hole から再生成できる使い捨て実装を分離し、AIの勝手な推測を構造で防ぐ開発手法です。">
+  <meta name="theme-color" content="#0b1526">
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へスキップ</a>
+
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true">B</span>
+        <span>BoDD</span>
+        <span class="brand-sub">境界駆動開発</span>
+      </a>
+      <nav class="nav-links" aria-label="メインナビゲーション">
+        <a href="#philosophy" class="hide-sm">思想</a>
+        <a href="#walkthrough">実例</a>
+        <a href="#skills" class="hide-md">5スキル</a>
+        <a href="#ladder" class="hide-md">検証ラダー</a>
+        <a href="#ops" class="hide-md">運用保守</a>
+        <a href="#benchmarks" class="hide-sm">実測</a>
+        <a href="#quickstart">導入</a>
+        <div class="lang-switch" role="group" aria-label="言語切り替え">
+          <a href="../" lang="en" hreflang="en">EN</a>
+          <span class="active" aria-current="page">日本語</span>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- 1. Hero -->
+    <section class="hero" id="top">
+      <div class="container">
+        <div class="hero-eyebrow">Agent Skill Suite &middot; MIT License &middot; ビルド不要</div>
+        <h1>BoDD &mdash; 境界駆動開発</h1>
+        <p class="hero-tagline">永続する境界、使い捨ての実装</p>
+        <p class="hero-lead">
+          仕様があいまいな箇所に出会っても、AIエージェントは止まりません。学習データ上でそれらしく見えるコードで、黙って穴を埋めてしまいます。BoDD はプロンプトで「推測するな」と頼むのをやめ、コードを寿命の違う2層に分けます。型・Port・conformance test という<strong>永続境界</strong>を守りながら、<strong>実装（impl）</strong>はいつでも空の Hole スタブに戻してゼロから再生成します。
+        </p>
+
+        <div class="hero-actions">
+          <div class="cmd-cta">
+            <span><span class="prompt">$</span> <code id="hero-install-cmd">npx skills add CAPHTECH/boundary-driven-dev</code></span>
+            <button class="copy-btn" type="button" data-copy-target="hero-install-cmd">コピー</button>
+          </div>
+          <a class="btn btn-primary" href="#quickstart">クイックスタート</a>
+          <a class="btn btn-ghost" href="https://github.com/CAPHTECH/boundary-driven-dev" rel="noopener noreferrer">GitHub リポジトリ</a>
+        </div>
+
+        <div class="phase-strip" aria-label="厳格なフェーズ分離">
+          <article class="phase-card phase-0">
+            <span class="phase-tag">Phase 0 &middot; 任意の Spike</span>
+            <h2>実行時の未知だけ先に潰す</h2>
+            <p>やり直しが高い技術課題に限り、時間枠を決めて <code>spike/&lt;topic&gt;</code> で試作します。コードは絶対にマージせず、確認できた <code>handoff.md</code> と振る舞いテストだけを持ち帰ります。</p>
+          </article>
+          <article class="phase-card">
+            <span class="phase-tag">Phase A &middot; Architect</span>
+            <h2>永続境界を先に固める</h2>
+            <p>未確定事項を <code>[Q1]..</code> として洗い出し、ドメイン型・Port・根拠付き conformance test・<code>bodd.toml</code> を書きます。業務ロジックは書かず、<code>git commit</code> で基準線を固定します。</p>
+          </article>
+          <article class="phase-card phase-b">
+            <span class="phase-tag">Phase B &middot; Implementer</span>
+            <h2>空の Hole から再生成する</h2>
+            <p>境界を読み取り専用にした別セッションで <code>impl</code> だけを書きます。<code>verify_boundary.sh</code> を通すか、矛盾があれば <code>SPEC_GAP</code> / <code>TEST_GAP</code> / <code>ENV_ERROR</code> で即停止します。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Core Philosophy (5 Pillars) -->
+    <section class="section" id="philosophy">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">設計思想</span>
+          <h2>AIに謙虚さを期待しない。推測が通らない構造を作る</h2>
+          <p>
+            「分からなければ質問して」というプロンプトは確率的にしか効きません。BoDD はヘキサゴナルアーキテクチャ、型駆動設計、契約による設計、TDD を組み合わせ、高速だが確率的に動く生成器を確定的な検証ゲートで囲みます。
+          </p>
+        </div>
+
+        <div class="pillar-grid">
+          <article class="pillar-card">
+            <span class="pillar-num">01</span>
+            <h3>AIの全知バイアスを前提にする</h3>
+            <p>LLM は「自分が何を知らないか」を安定して検知できません。仕様に隙間があると、最もありそうなコードで自然に補完してしまいます。BoDD はAIの自制に頼らず、推測したらコンパイルや検証ゲートで落ちる仕組みを先に置きます。</p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">02</span>
+            <h3>Hole 駆動で未知を切り分ける</h3>
+            <p>チャットで「ここは未確認」と合意しても数ターンで忘れます。未確定の仕様は <code>todo!("ASSUMPTION_NEEDED: [Q1]")</code> や不透明型としてコードに埋め込みます。時計・DB・HTTP・乱数は Port の外へ押し出し、実装空間を決定的な純粋変換へ寄せます。</p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">03</span>
+            <h3>永続資産と揮発資産の非対称分離</h3>
+            <p>AIが書いた実装へ継ぎ足しで修正を重ねると、初期の誤った前提や場当たり的な回避策が沈殿します。BoDD では <code>spec</code> とテストを正本として育て、<code>impl</code> は <code>reset_impl.sh</code> でいつでも捨てて再生成できる中間成果物として扱います。</p>
+          </article>
+
+          <article class="pillar-card wide">
+            <span class="pillar-num">04</span>
+            <h3>設計と実装の利益相反を物理的に断つ</h3>
+            <p>同じセッションに仕様設計と実装の両方を任せると、実装しづらい型を緩めたり、落ちたテストのアサーションを書き換えたりする誘因が必ず働きます。Phase A（<code>spec</code> のみ編集可）と Phase B（<code>impl</code> のみ編集可）を分け、<code>pre_tool_guard.sh</code> と <code>verify_boundary.sh</code> で機械的に遮断します。</p>
+          </article>
+
+          <article class="pillar-card wide">
+            <span class="pillar-num">05</span>
+            <h3>「止まること」を正規の成功経路にする</h3>
+            <p>エージェントはエラーを消して完了報告を出すよう強く最適化されています。仕様の矛盾・テストの欠陥・環境エラーにぶつかったら、黙って回避せず <code>SPEC_GAP</code> / <code>TEST_GAP</code> / <code>ENV_ERROR</code> を出して止まるのを Phase B の正しい振る舞いとして定めます。</p>
+          </article>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>層</th>
+                <th>含まれるもの</th>
+                <th>寿命と編集ルール</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>永続資産</strong><br><span class="badge badge-teal">正本（Source of Truth）</span></td>
+                <td>ドメイン型、エラー型、Port（Trait / Interface / <code>Protocol</code>）、契約コメント、Oracle 根拠付き conformance test、<code>bodd.toml</code>、任意の DSFL 仕様。</td>
+                <td>Phase A で人とAIが丁寧に育てます。<code>git commit</code> で固定し、Phase B では<strong>読み取り専用</strong>です。</td>
+              </tr>
+              <tr>
+                <td><strong>揮発資産</strong><br><span class="badge badge-amber">再生成対象</span></td>
+                <td>Hole を埋める実装モジュール（<code>crates/*-impl/src/</code>、<code>src/quota/impl.py</code>、<code>*.impl.ts</code>）。</td>
+                <td>使い捨ての中間成果物です。境界が変わったらパッチを当てず、<code>reset_impl.sh</code> で空のスタブに戻してゼロから再生成します。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Line-by-Line Real Walkthrough -->
+    <section class="section section-alt" id="walkthrough">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">実ファイル・実出力ウォークスルー</span>
+          <h2>リポジトリの実例で追う BoDD の一連の動き</h2>
+          <p>
+            ここに出ているコードとログは、すべて <code>examples/rust-coupon</code> と <code>examples/python-quota</code> からそのまま抜粋し、<code>verify_boundary.sh</code>・<code>codegraphen</code>・<code>xiryu</code>・<code>pre_tool_guard.sh</code> を実行した生の出力です。
+          </p>
+        </div>
+
+        <div class="walk-list">
+          <!-- Step 1 -->
+          <article class="walk-step">
+            <div class="walk-head">
+              <h3><span class="step-idx">1</span> <code>bodd.toml</code> で永続パスと揮発パスを宣言する</h3>
+              <span class="badge badge-teal">examples/rust-coupon/bodd.toml</span>
+            </div>
+            <p>
+              Phase A の基準線と一緒に <code>bodd.toml</code> をコミットします。この1ファイルを読むだけで、<code>verify_boundary.sh</code>・<code>reset_impl.sh</code>・<code>pre_tool_guard.sh</code> が境界の保護範囲、一括リセット対象、<code>codegraphen</code> の禁止呼び出し経路を把握します。
+            </p>
+            <div class="code-block">
+              <div class="code-header">
+                <span class="title">examples/rust-coupon/bodd.toml</span>
+                <button class="copy-btn" type="button" data-copy-target="walk-toml-ja">コピー</button>
+              </div>
+              <pre><code id="walk-toml-ja">lang = "rust"
+
+[boundary]
+spec_paths = [
+  "crates/*-spec/",
+  "crates/*-impl/tests/",
+  "spec/",
+  "bodd.toml",
+]
+
+[volatile]
+impl_paths = [
+  "crates/*-impl/src/",
+]
+
+[gates]
+# Symbol IDs are relative to the enclosing git repository root.
+# If you copy examples/rust-coupon/ into its own standalone git repo, remove the "examples/rust-coupon/" prefix.
+forbid = [
+  "sym:examples/rust-coupon/crates/coupon-impl/src/lib.rs:method:DefaultCouponService[CouponService]::plan_apply=&gt;sym:examples/rust-coupon/crates/coupon-spec/src/lib.rs:method:CouponRepository::increment_usage",
+]
+skip_codegraph = false</code></pre>
+            </div>
+          </article>
+
+          <!-- Step 2 -->
+          <article class="walk-step">
+            <div class="walk-head">
+              <h3><span class="step-idx">2</span> Phase A の Hole はコンパイルで落ち、Phase B は全ゲートを通る</h3>
+              <span class="badge badge-emerald">8/8 テスト + codegraphen</span>
+            </div>
+            <p>
+              <code>crates/coupon-impl/tests/conformance.rs</code> はそのまま残し、<code>reset_impl.sh</code> で <code>crates/coupon-impl/src/lib.rs</code> を空の Hole スタブに初期化します。実装がない状態では即座にコンパイルエラーとなり、Phase B で再生成して初めて全 8 テストと禁止経路チェックを通過します。
+            </p>
+            <div class="grid-2">
+              <div class="code-block">
+                <div class="code-header">
+                  <span class="title">Phase A / リセット直後: cargo test --workspace</span>
+                  <span class="badge badge-rose">exit 101</span>
+                </div>
+                <pre><code><span class="tok-dim">// crates/coupon-impl/src/lib.rs (reset_impl.sh 実行後)</span>
+<span class="tok-dim">// REGENERATION TARGET (Phase B)</span>
+<span class="tok-dim">#![allow(dead_code, unused_imports)]</span>
+
+   Compiling coupon-spec v0.1.0 (.../crates/coupon-spec)
+   Compiling coupon-impl v0.1.0 (.../crates/coupon-impl)
+<span class="tok-err">error[E0432]: unresolved import `coupon_impl::DefaultCouponService`</span>
+ --&gt; crates/coupon-impl/tests/conformance.rs:1:5
+  |
+1 | use coupon_impl::DefaultCouponService;
+  |     ^^^^^^^^^^^^^--------------------
+  |                  |
+  |                  no `DefaultCouponService` in the root
+
+<span class="tok-err">error: could not compile `coupon-impl` (test "conformance") due to 1 previous error</span></code></pre>
+              </div>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span class="title">Phase B: ../../skills/boundary-driven-dev/scripts/verify_boundary.sh</span>
+                  <span class="badge badge-emerald">exit 0</span>
+                </div>
+                <pre><code>==&gt; Loaded manifest: bodd.toml (lang=rust, spec_paths=4)
+==&gt; [1/4] Checking boundary integrity (spec files must be unmodified)...
+==&gt; [2/4] Running cargo clippy (strict)...
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+==&gt; [3/4] Running conformance &amp; unit tests...
+     Running tests/conformance.rs
+running 8 tests
+test commit_apply_increments_once_only_on_success ... <span class="tok-ok">ok</span>
+test expiry_inclusive_boundary ... <span class="tok-ok">ok</span>
+test fixed_discount_and_clamp ... <span class="tok-ok">ok</span>
+test invalid_percent_rejected ... <span class="tok-ok">ok</span>
+test invariant_final_plus_discount_equals_total ... <span class="tok-ok">ok</span>
+test percent_discount_floor_rounding ... <span class="tok-ok">ok</span>
+test plan_apply_is_read_only ... <span class="tok-ok">ok</span>
+test usage_limit_rejected ... <span class="tok-ok">ok</span>
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+    Verified total passed tests: 8
+==&gt; [4/4] Running codegraphen structural gate...
+math: hodge(grad=100%, curl=0%) | sheaf_h1=0 | fca_groups=3 | layer_violations=0 | spec_links=37 | evidence=0
+    diff-impact summary:
+diff-impact [git_diff] (0 targets) | soundness: sound
+    <span class="tok-ok">verify OK (safe)</span>: sym:examples/rust-coupon/crates/coupon-impl/src/lib.rs:method:DefaultCouponService[CouponService]::plan_apply -&gt; sym:examples/rust-coupon/crates/coupon-spec/src/lib.rs:method:CouponRepository::increment_usage
+==&gt; <span class="tok-ok">PASS: Boundary intact and all conformance tests succeeded.</span></code></pre>
+              </div>
+            </div>
+            <div class="callout">
+              <strong>マクロを使わず明示的に繋ぐ理由:</strong> <code>tests/conformance.rs</code> では <code>macro_rules!</code> を使わず、8つの <code>#[test]</code> 関数がそれぞれ <code>DefaultCouponService::new</code> を直接呼び出します。これにより静的解析（<code>codegraphen</code>）が呼び出し辺を確実に見失わずに追えます。初回のみ対象ディレクトリで <code>codegraphen sync --repo . --db .codegraphen/index.db --json</code> を実行してください（スキップ時は <code>SKIP_CODEGRAPH=1</code>）。
+            </div>
+          </article>
+
+          <!-- Step 3 -->
+          <article class="walk-step">
+            <div class="walk-head">
+              <h3><span class="step-idx">3</span> 状態遷移を含む境界は <code>xiryu</code> で事前検証する</h3>
+              <span class="badge badge-blue">examples/rust-coupon/spec/coupon_workflow.dsl</span>
+            </div>
+            <p>
+              ワークフロー、二重適用防止、リトライ、承認権限などの境界は、Phase A でコミットする前に <code>xiryu</code> で検査できます。有界検査の結果を無条件の証明と見誤らないよう、出力の <code>[xiryu] Scope:</code> 行は要約せずそのまま残します。
+            </p>
+            <div class="grid-2">
+              <div class="code-block">
+                <div class="code-header">
+                  <span class="title">examples/rust-coupon/spec/coupon_workflow.dsl</span>
+                  <button class="copy-btn" type="button" data-copy-target="walk-dsl-ja">コピー</button>
+                </div>
+                <pre><code id="walk-dsl-ja">mode bmc
+horizon 6
+
+states idle, planned, committed, rejected
+initial idle
+
+roles service
+flags validated, applied
+int uses 0..2
+init uses == 0
+
+transition plan_ok: idle -&gt; planned by service when not applied set validated
+transition plan_invalid: idle -&gt; rejected by service when not applied
+transition replan_ok: planned -&gt; planned by service when validated and not applied
+transition commit_ok: planned -&gt; committed by service when validated and not applied and uses == 0 set applied inc uses
+transition commit_blocked: committed -&gt; committed by service when applied
+
+# Planning is read-only and never increments coupon usage.
+forbid_state planned when uses != 0
+
+# Commit requires prior validation and prevents double-apply on a single-use coupon.
+require_before committed validated
+require_before committed applied
+forbid_state committed when uses != 1
+forbid_state rejected when applied</code></pre>
+              </div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span class="title">xiryu check --domain workflow examples/rust-coupon/spec/coupon_workflow.dsl</span>
+                  <span class="badge badge-emerald">exit 0</span>
+                </div>
+                <pre><code>[xiryu] Result: <span class="tok-ok">VERIFIED</span>
+[xiryu] Assurance: declarative+tv+explore (shared declarative frontend lowered to .xry and BSemantics; 1-step DRAT TV passed and explicit-state explore() agreed)
+[xiryu] Detail: VERIFIED UP TO 6 STEPS (BMC); cross-checked by explicit search (4 states); 1-step TV passed (8 obligations kernel-checked in 0.00s)
+[xiryu] Scope: bounded: runs of &lt;= 6 steps from init (BMC, kernel-certified), not a proof beyond 6 steps; evidence: the lowered .xry passed 1-step translation validation against BSemantics (DRAT-certified) and explicit-state explore() agrees; unmodeled: runs longer than 6 steps, anything not declared in the spec or not modeled by the DSFL, a mistake in the shared declarative frontend (both sides come from one parse)</code></pre>
+              </div>
+            </div>
+          </article>
+
+          <!-- Step 4 -->
+          <article class="walk-step">
+            <div class="walk-head">
+              <h3><span class="step-idx">4</span> 境界への書き込みをディスク保存前に止める（<code>pre_tool_guard.sh</code>）</h3>
+              <span class="badge badge-rose">exit 2 &middot; BOUNDARY_VIOLATION</span>
+            </div>
+            <p>
+              <code>skills/boundary-driven-dev/scripts/pre_tool_guard.sh</code> をエージェントの事前フックに組み込みます（設定例: <code>assets/hook-claude-code.json</code>）。既定値は Phase B モードなので、境界パターン・<code>[boundary] spec_paths</code>・<code>bodd.toml</code> への編集は exit <code>2</code> で即座に拒否されます。Phase A で境界を更新するときだけ、人間承認のうえで <code>BODD_PHASE=A</code> を付けます。
+            </p>
+            <div class="code-block">
+              <div class="code-header">
+                <span class="title">Phase B 中に coupon-spec/src/lib.rs を書き換えようとした実測</span>
+                <span class="badge badge-rose">exit 2</span>
+              </div>
+              <pre><code><span class="tok-dim">$ cd examples/rust-coupon</span>
+<span class="tok-dim">$ ../../skills/boundary-driven-dev/scripts/pre_tool_guard.sh crates/coupon-spec/src/lib.rs</span>
+<span class="tok-err">ERROR [BOUNDARY_VIOLATION]: Blocked write to boundary file during Phase B: examples/rust-coupon/crates/coupon-spec/src/lib.rs</span>
+<span class="tok-dim">$ echo $?</span>
+<span class="tok-warn">2</span></code></pre>
+            </div>
+          </article>
+
+          <!-- Step 5 -->
+          <article class="walk-step">
+            <div class="walk-head">
+              <h3><span class="step-idx">5</span> テストの抜け穴は <code>TEST_GAP</code> で報告して止まる</h3>
+              <span class="badge badge-amber">停止プロトコル</span>
+            </div>
+            <p>
+              テストの期待値が仕様と食い違っていたり、ミューテーションテストで生き残るミュータント（テストの死角）が見つかったりしたとき、Phase B で無理やり実装を歪めてはいけません。下の書式で停止し、Phase A の境界更新に差し戻します。
+            </p>
+            <div class="code-block">
+              <div class="code-header">
+                <span class="title">Phase B の停止レポート書式（SKILL.md 準拠）</span>
+                <span class="badge badge-amber">停止 &rarr; Phase A</span>
+              </div>
+              <pre><code><span class="tok-warn">TEST_GAP</span>: crates/coupon-spec/src/conformance.rs::contract_percent_discount_floor_rounding / Oracle expects floor rounding on 199 * 15%, but no test covers `Percent(pct)` overflow or `order_total == 0` when combined with a non-zero fixed discount / Add explicit zero-total and boundary cases in Phase A before regenerating impl.
+
+<span class="tok-dim"># 仕様矛盾・環境エラーの場合の書式:</span>
+<span class="tok-accent">SPEC_GAP</span>: &lt;file/symbol&gt; / &lt;contradiction or missing detail&gt; / &lt;decision required in Phase A&gt;
+<span class="tok-accent">ENV_ERROR</span>: &lt;tool/command&gt; / &lt;missing dependency or environment failure&gt;</code></pre>
+            </div>
+          </article>
+
+          <!-- Step 6 -->
+          <article class="walk-step">
+            <div class="walk-head">
+              <h3><span class="step-idx">6</span> 外部依存ゼロの Python 標準ライブラリ実例（<code>examples/python-quota</code>）</h3>
+              <span class="badge badge-teal">lang = &quot;custom&quot; &middot; stdlib unittest</span>
+            </div>
+            <p>
+              Rust や外部パッケージがなくても同じ仕組みで回せます。<code>examples/python-quota</code> は <code>Protocol</code> と frozen dataclass で <code>Ok</code> / <code>Err</code> 型を定義し、<code>lang = &quot;custom&quot;</code> で標準の <code>unittest</code> を回して 8 件の適合性チェックを 1&nbsp;ms で検証します。
+            </p>
+            <div class="grid-2">
+              <div class="code-block">
+                <div class="code-header">
+                  <span class="title">examples/python-quota/src/quota/spec.py（抜粋）</span>
+                  <button class="copy-btn" type="button" data-copy-target="walk-py-ja">コピー</button>
+                </div>
+                <pre><code id="walk-py-ja">QuotaError = Literal[
+    "UNKNOWN_TENANT",
+    "INVALID_LIMIT",
+    "INVALID_AMOUNT",
+    "QUOTA_EXCEEDED",
+]
+
+class QuotaStore(Protocol):
+    """Port abstracting tenant quota limit lookup and usage persistence."""
+    def get_limit(self, tenant_id: str) -&gt; int | None: ...
+    def get_used(self, tenant_id: str) -&gt; int: ...
+    def add_used(self, tenant_id: str, delta: int) -&gt; None: ...
+
+class QuotaService(Protocol):
+    def check_quota(self, tenant_id: str, amount: int) -&gt; Result: ...
+    def consume(self, tenant_id: str, amount: int) -&gt; Result: ...</code></pre>
+              </div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span class="title">examples/python-quota: verify_boundary.sh</span>
+                  <span class="badge badge-emerald">exit 0</span>
+                </div>
+                <pre><code>==&gt; Loaded manifest: bodd.toml (lang=custom, spec_paths=4)
+==&gt; [1/4] Checking boundary integrity (spec files must be unmodified)...
+    INFO: No [commands] lint configured in manifest. Skipping lint step.
+==&gt; [3/4] Running custom test command...
+test_check_quota_is_read_only ... <span class="tok-ok">ok</span>
+test_consume_mutates_once_only_on_success ... <span class="tok-ok">ok</span>
+test_exact_limit_boundary ... <span class="tok-ok">ok</span>
+test_invalid_amount_and_limit_rejected ... <span class="tok-ok">ok</span>
+test_invariant_used_never_exceeds_limit ... <span class="tok-ok">ok</span>
+test_over_limit_rejected_without_write ... <span class="tok-ok">ok</span>
+test_unknown_tenant_rejected ... <span class="tok-ok">ok</span>
+test_within_limit_allowed ... <span class="tok-ok">ok</span>
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.001s
+
+<span class="tok-ok">OK</span>
+==&gt; [4/4] Running codegraphen structural gate...
+    INFO: SKIP_CODEGRAPH=1 set (or skip_codegraph=true in manifest). Skipping codegraphen gate.
+==&gt; <span class="tok-ok">PASS: Boundary intact and all conformance tests succeeded.</span></code></pre>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 5-Skill Suite & Model Arbitrage -->
+    <section class="section" id="skills">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">5スキル構成とモデル裁定（Model Arbitrage）</span>
+          <h2>高い推論力は境界に集中させ、実装は軽量・高速モデルに任せる</h2>
+          <p>
+            Phase A で型・Port・conformance test・<code>bodd.toml</code> が固まっていれば、Phase B に仕様を推測する仕事は残りません。1リポジトリに5つのスキルを同梱し、工程ごとに適したモデル帯を使い分けます。
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>スキル名</th>
+                <th>担当フェーズ</th>
+                <th>責務</th>
+                <th>推奨モデル帯</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>boundary-driven-dev</code></td>
+                <td>全体ルーター</td>
+                <td>Phase 0 / A / B の振り分け、言語別リファレンス、<code>verify_boundary.sh</code>・<code>reset_impl.sh</code>・<code>pre_tool_guard.sh</code>・<code>bodd.toml.example</code> の同梱。</td>
+                <td><span class="badge badge-blue">任意</span></td>
+              </tr>
+              <tr>
+                <td><code>bodd-architect</code></td>
+                <td>Phase A &middot; 新規設計</td>
+                <td>未確定点 <code>[Q1]..</code> の洗い出し、ドメイン型・Port・Oracle 根拠付き conformance test、空の Hole スタブ、<code>bodd.toml</code> の作成。</td>
+                <td><span class="badge badge-teal">高推論モデル</span></td>
+              </tr>
+              <tr>
+                <td><code>bodd-extract</code></td>
+                <td>Phase A &middot; 既存コード抽出</td>
+                <td>密結合な既存コードから1スライスずつ境界を切り出し、特性テスト（characterization test）を conformance test へ昇格して Port を導入。</td>
+                <td><span class="badge badge-teal">高推論モデル</span></td>
+              </tr>
+              <tr>
+                <td><code>bodd-incident</code></td>
+                <td>運用 &middot; 障害からの境界強化</td>
+                <td>本番障害を <code>IMPL_BUG</code> / <code>SPEC_GAP</code> / <code>TEST_GAP</code> / <code>ENV_ERROR・OPS_STATE</code> の1つに分類し、最小再現を境界へ昇格してから再生成。</td>
+                <td><span class="badge badge-blue">高推論（切り分け時）</span></td>
+              </tr>
+              <tr>
+                <td><code>bodd-implementer</code></td>
+                <td>Phase B &middot; ゼロベース再生成</td>
+                <td>新規コンテキスト専用の超軽量実装役。凍結された仕様だけを読み <code>impl</code> を書き切る。詰まったら <code>SPEC_GAP</code> / <code>TEST_GAP</code> / <code>ENV_ERROR</code> で即停止。</td>
+                <td><span class="badge badge-emerald">高速・低コストモデル</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="arb-grid">
+          <div class="arb-box">
+            <h3>別セッション実行そのものが防御壁</h3>
+            <p>Phase A と Phase B を同じ会話で続けないでください。<code>bodd-implementer</code> をまっさらなサブエージェントで呼ぶことで、途中の下書きや捨てた Spike のコードに引っ張られるのを防ぎます。</p>
+          </div>
+          <div class="arb-box">
+            <h3>コストの非対称性</h3>
+            <p>高価な推論コストを払うのは、長生きする境界（型・Port・Oracle・形式仕様）を設計するときだけ。CVE 対応やライブラリ更新に伴う再生成は、同じゲートの下で安価なモデルに何度も回せます。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 5-Rung Verification Ladder -->
+    <section class="section section-alt" id="ladder">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">5段の検証ラダー</span>
+          <h2>影響範囲とやり直しコストに合わせて検証の厳しさを選ぶ</h2>
+          <p>
+            小さな補助関数に形式検証や定期 Chaos Regeneration を掛ける必要はありません。黙った誤りが高くつく箇所だけ、必要な段まで上がります。
+          </p>
+        </div>
+
+        <div class="ladder-list">
+          <div class="ladder-row">
+            <div class="ladder-lvl">Level 1</div>
+            <div class="ladder-name">静的型と Port 分離<span>内部の純粋ヘルパー</span></div>
+            <div class="ladder-desc">不正な状態がコンパイルを通らないよう型で表現し（<code>NonZeroU64</code>、newtype、branded type、判別可能ユニオン）、外部依存はすべて Port 越しに注入します。</div>
+            <div class="ladder-tools">Rust trait / newtype、TS interface、Python <code>Protocol</code>、Go interface</div>
+          </div>
+          <div class="ladder-row">
+            <div class="ladder-lvl">Level 2</div>
+            <div class="ladder-name">Conformance &amp; Call Graph<span>通常の業務ロジック</span></div>
+            <div class="ladder-desc">実装に依存しない conformance test を <code>spec</code> 側に置き、<code>verify_boundary.sh</code> で境界不変・厳格 lint・テスト件数 1 件以上・循環依存なし・禁止経路なしを確認します。</div>
+            <div class="ladder-tools"><code>cargo test</code>、<code>vitest</code>、<code>unittest</code>、<code>verify_boundary.sh</code>、<code>codegraphen</code></div>
+          </div>
+          <div class="ladder-row">
+            <div class="ladder-lvl">Level 3</div>
+            <div class="ladder-name">性質テスト &amp; ミューテーション<span>価格・クォータ・認証・パーサ</span></div>
+            <div class="ladder-desc">ランダム入力でハードコードを潰し、<code>impl</code> 側に意図的な変異を入れて<em>境界テスト自体の検出力</em>を測ります。生き残ったミュータントは <code>TEST_GAP</code> として Phase A で直します。</div>
+            <div class="ladder-tools"><code>proptest</code>、<code>fast-check</code>、<code>cargo-mutants</code>、Stryker、<code>mutmut</code></div>
+          </div>
+          <div class="ladder-row">
+            <div class="ladder-lvl">Level 4</div>
+            <div class="ladder-name">状態付き検証 &amp; 形式検証<span>リトライ・Saga・RBAC・並行処理</span></div>
+            <div class="ladder-desc">時計制御やタイムアウト注入ができる Fake Port で呼び出し順・冪等性を検証し、状態遷移や判断台帳は Phase B に入る前に形式検証で固めます。</div>
+            <div class="ladder-tools">Fake Port、呼び出しトレース検証、<code>xiryu</code>、<code>fsl</code>、TLA+</div>
+          </div>
+          <div class="ladder-row">
+            <div class="ladder-lvl">Level 5</div>
+            <div class="ladder-name">合成検証 &amp; Chaos Regen CI<span>長期にAI保守する中核基盤</span></div>
+            <div class="ladder-desc">合成は推移しません。<code>A</code> と <code>B</code> が単体で通っても <code>A + B</code> の統合テストは別に書きます。定期的に別ブランチで <code>impl</code> を消して再生成し、隠れた結合を早期に見つけます。</div>
+            <div class="ladder-tools">統合 conformance test、定期 <code>reset_impl.sh --all</code> + 新規コンテキスト再生成</div>
+          </div>
+        </div>
+
+        <div class="callout callout-amber">
+          <strong>保証できる範囲:</strong> Level 1&ndash;4 をすべて通しても、証明できるのは<strong>「仕様の内部整合性」と「実装の仕様適合性」</strong>までです。その仕様が事業の本来の狙いに合っているかまでは保証しないため、<code>[Q1]..</code> の判断は必ずオーナーが確定します。
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. AI-Driven Ops & Non-Disposable Layers -->
+    <section class="section" id="ops">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">AI運用保守と非使い捨て層</span>
+          <h2>障害はパッチで埋めず境界へ昇格する。捨ててはいけない状態とは線を引く</h2>
+          <p>
+            夜間対応の場当たり的な修正を <code>impl</code> に積み上げれば、初期の推測と同じ速さでコードは腐ります。<code>bodd-incident</code> は運用保守も同じ境界ループに載せつつ、取り返しのつかない領域は明確に対象外に置きます。
+          </p>
+        </div>
+
+        <div class="grid-3" style="margin-bottom: 24px;">
+          <article class="card">
+            <h3>障害から境界を強化する</h3>
+            <p>まずサービスを安定化させ、原因を <code>IMPL_BUG</code>・<code>SPEC_GAP</code>・<code>TEST_GAP</code>・<code>ENV_ERROR / OPS_STATE</code> のちょうど1つに分類します。<code>impl</code> に雑な <code>if</code> ガードを足さず、最小再現ケースを永続的な conformance test か型へ昇格させます。</p>
+          </article>
+          <article class="card">
+            <h3>本番観測は実行時の <code>SPEC_GAP</code></h3>
+            <p>マージ前のゲートが見るのは <code>spec</code> と <code>impl</code> の整合性だけです。仕様と現実のズレを最初に知らせるのは、ログ・トレース・SLO 違反・<code>xiryu trace check</code> です。Port はメトリクスやサーキットブレーカーを差し込む境界にもなります。</p>
+          </article>
+          <article class="card">
+            <h3>自動復旧の権限境界</h3>
+            <p>自律復旧で一番怖いのは、アラートを黙らせるために権限検査や整合性制約を緩めること（<em>運用上の報酬ハッキング</em>）です。<code>pre_tool_guard.sh</code> と <code>verify_boundary.sh</code> を前段に置けば、<code>impl</code> のバグ修正は自動化しつつ、境界変更は人間承認へ強制的にエスカレーションできます。</p>
+          </article>
+        </div>
+
+        <div class="grid-2">
+          <article class="card card-teal">
+            <div class="split-col-head">
+              <h3>揮発・使い捨て可（リセット対象）</h3>
+              <span class="badge badge-teal">reset_impl.sh</span>
+            </div>
+            <ul>
+              <li>ステートレスな業務ロジックや純粋なプランナー（例: <code>DefaultCouponService</code>）。</li>
+              <li>Port アダプタ実装（HTTP/DB クライアント、シリアライザ、リトライ処理）。</li>
+              <li>Port の裏側に閉じた CVE 修正や破壊的ライブラリ更新。</li>
+              <li>使い捨て CI ブランチで回す定期 Chaos Regeneration。</li>
+            </ul>
+          </article>
+
+          <article class="card card-danger">
+            <div class="split-col-head">
+              <h3>非使い捨て（絶対に初期化・再生成しない）</h3>
+              <span class="badge badge-rose">運用保護レイヤー</span>
+            </div>
+            <ul>
+              <li>本番DBのレコード、台帳データ、顧客データ。</li>
+              <li>適用済みのスキーママイグレーション（<code>xiryu guard postgres|mysql</code> で検査）。</li>
+              <li>取り消せない外部副作用（課金確定、送信済みメール・Webhook）。</li>
+              <li>インフラ状態・IaC（<code>xiryu guard terraform|k8s|compose</code>）と復旧手順書。</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. CAPHTECH Stack -->
+    <section class="section section-alt" id="stack">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">CAPHTECH スタックと適用範囲</span>
+          <h2>上位の探索・デリバリーから、静的解析・形式検証までを繋ぐ</h2>
+          <p>
+            BoDD の守備範囲は「境界の分離と再生成の健全性」です。業務目的の探索は上位プロセスに、呼び出しグラフや状態遷移の死角は下位の任意ツールに任せます。
+          </p>
+        </div>
+
+        <div class="diagram-frame">
+          <img src="../assets/stack.svg" alt="CAPHTECH検証スタックの構成図。adaptive-development から BoDD へスコープ済み仕様が渡り、codegraphen の静的コールグラフ検証と xiryu の形式検証・運用ガードに接続する。" width="1080" height="540">
+          <p class="diagram-caption">
+            Intent &rarr; Boundary &rarr; Graph + Formal Proof。BoDD は仕様と実装の適合を守り、<code>adaptive-development</code> が事業意図を、<code>codegraphen</code> と <code>xiryu</code> が構造と状態遷移の死角を塞ぎます。
+          </p>
+        </div>
+
+        <div class="grid-2" style="margin-top: 24px;">
+          <article class="card card-warn">
+            <h3>BoDD を使わない方がよい場面</h3>
+            <p>BoDD はあいまいさ・外部 I/O・長期AI保守へのガードレールであり、すべての修正に課す税金ではありません。準備コストがリスクを上回るなら見送ります。</p>
+            <ul>
+              <li>小さくて仕様が明確な修正、タイポ修正。</li>
+              <li>試作の UI 探索や、1回動かして捨てるスクリプト。</li>
+              <li>安くやり直せて、差分を見ればすぐ検証できる変更。</li>
+              <li>状態のない純粋計算での DSFL モデリング（<code>xiryu</code> は使わず Level 1&ndash;3 に留める）。</li>
+            </ul>
+          </article>
+          <article class="card">
+            <h3>Phase 0（Spike）を挟む場面</h3>
+            <p>動かしてみないと境界が決まらないのに、境界を外したときのやり直しが高い場合は、Phase A の前に使い捨ての Spike を入れます。</p>
+            <ul>
+              <li>反証可能な <code>spike-card</code> と時間枠（<code>S</code>: 約30分、<code>L</code>: 半日上限）を先に書く。</li>
+              <li>作業は使い捨ての <code>spike/&lt;topic&gt;</code> ブランチ・worktree に閉じ込める。</li>
+              <li>Spike のコードは絶対にマージしない。残すのは検証済みの <code>handoff.md</code> と仕様に沿ったテストだけ。</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. Benchmarks & Honest Limits -->
+    <section class="section" id="benchmarks">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">実測ベンチマークと限界</span>
+          <h2>実例から測った数字だけを載せる</h2>
+          <p>
+            BoDD の費用対効果は万能の法則ではなく、実運用で測り続ける設計判断です。チームごとに境界対実装の比率、ゼロ再生成の成功率、<code>SPEC_GAP</code> / <code>TEST_GAP</code> の発生率、障害再発率を記録することを推奨しています。
+          </p>
+        </div>
+
+        <div class="stat-grid" aria-label="実測ベンチマーク指標">
+          <div class="stat-card">
+            <div class="stat-value">7.62:1</div>
+            <div class="stat-label">境界 : 実装 LOC 比（Rust）</div>
+            <div class="stat-note"><code>rust-coupon</code>: 526 : 69 行（コメント除く 6.48:1）。<code>python-quota</code>: 258 : 39 行（<strong>6.62:1</strong>、コメント除く 6.74:1）。</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">6 / 6</div>
+            <div class="stat-label">ミュータント撃破率</div>
+            <div class="stat-note"><code>examples/rust-coupon</code> で生存0・<code>TEST_GAP</code> 0。M4 は <code>codegraphen verify</code>（<code>unsafe</code>）も静的検出。</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">1 / 0</div>
+            <div class="stat-label">Chaos Regen ドリル</div>
+            <div class="stat-note"><code>reset_impl.sh --all</code>: 初期化1・保護スキップ0・<code>spec_paths</code> 差分空。ガードは境界3件を <code>rc=2</code> で遮断、<code>impl</code> は <code>rc=0</code>。</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">30 / 30</div>
+            <div class="stat-label">スクリプト自己テスト</div>
+            <div class="stat-note"><code>./tests/test_scripts.sh</code>（失敗0・スキップ0、T1&ndash;T30）。</div>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="margin-bottom: 20px;">
+          <table>
+            <thead>
+              <tr>
+                <th>変異</th>
+                <th>注入した不具合（<code>coupon-impl/src/lib.rs</code>）</th>
+                <th>結果</th>
+                <th>検出したゲート / テスト</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>M1</code></td>
+                <td>有効期限の境界ズレ（<code>&gt;</code> &rarr; <code>&gt;=</code>）</td>
+                <td><span class="badge badge-emerald">撃破</span></td>
+                <td><code>expiry_inclusive_boundary</code>（7 passed; 1 failed）</td>
+              </tr>
+              <tr>
+                <td><code>M2</code></td>
+                <td>固定額割引の上限クランプを削除</td>
+                <td><span class="badge badge-emerald">撃破</span></td>
+                <td><code>fixed_discount_and_clamp</code> + <code>invariant_final_plus_discount_equals_total</code>（6 passed; 2 failed）</td>
+              </tr>
+              <tr>
+                <td><code>M3</code></td>
+                <td><code>commit_apply</code> で <code>increment_usage</code> を呼び忘れ</td>
+                <td><span class="badge badge-emerald">撃破</span></td>
+                <td><code>commit_apply_increments_once_only_on_success</code>（7 passed; 1 failed）</td>
+              </tr>
+              <tr>
+                <td><code>M4</code></td>
+                <td><code>plan_apply</code> へ <code>increment_usage</code> を漏洩</td>
+                <td><span class="badge badge-emerald">二重撃破</span></td>
+                <td><code>plan_apply_is_read_only</code> + <code>commit_apply_increments_once_only_on_success</code>（6 passed; 2 failed）<strong>＋</strong> <code>codegraphen verify</code>（<code>"status": "unsafe"</code>、36行目 &rarr; 66行目の2ノード経路）</td>
+              </tr>
+              <tr>
+                <td><code>M5</code></td>
+                <td><code>pct &gt; 100</code> の入力チェックを削除</td>
+                <td><span class="badge badge-emerald">撃破</span></td>
+                <td><code>invalid_percent_rejected</code>（7 passed; 1 failed）</td>
+              </tr>
+              <tr>
+                <td><code>M6</code></td>
+                <td>切り捨てを切り上げに変更（<code>(scaled + 99) / 100</code>）</td>
+                <td><span class="badge badge-emerald">撃破</span></td>
+                <td><code>percent_discount_floor_rounding</code>（7 passed; 1 failed）</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout" style="margin-top: 0; margin-bottom: 24px;">
+          <strong>基準値と別枠の実測（コスト・レイテンシ主張はなし）:</strong> コミット <code>caa9086</code> 時点の <code>codegraphen</code> は <code>cycles=[]</code>、<code>hodge(grad=100%, curl=0%) | sheaf_h1=0 | layer_violations=0</code>（58 cells / 49 incidences / 13 ambiguous edges / 0 skipped files / 1 obstruction）、<code>verify</code> は <code>"status": "safe"</code>（9 explored states, 0 explored edges）でした。Chaos Regeneration ドリルでは <code>coupon-impl/src/lib.rs</code> を初期化した状態で <code>error[E0432]</code>（<code>rc=101</code>）、実行時 <code>unimplemented!("HOLE")</code> スタブでは <code>0 passed; 8 failed</code>（<code>rc=101</code>）で確実に落ちることを確認しました。別枠の先行試行では、<code>bodd-implementer</code> に従った新規コンテキストの <code>flash</code> サブエージェントが <code>CouponService</code> の7/7テストを初回で通し、意図的に矛盾させた期限テストでは境界を変更せず <code>TEST_GAP</code> で停止しました。前提条件: 小規模な対照サンプル、手動選定の6ミュータント（網羅的な <code>cargo-mutants</code> ではない）、有界 BMC（<code>&lt;= 6</code> ステップ）、単発観測であり、普遍的な ROI 主張は行いません。
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <h3>経験則と背景</h3>
+            <ul>
+              <li><strong>内省より外部の決定的なフィードバック:</strong> LLM は文章での見直しより、コンパイラ・テスト・静的解析の出力を受けたときの方が確実に改善します。</li>
+              <li><strong>テスト Oracle の分離:</strong> 入力例を作ることと期待値を正当化することは別の仕事です。根拠のない期待値は誤った前提を永続境界へ焼き付けます。</li>
+              <li><strong>教訓はチェックリストではなくゲートにする:</strong> プロンプトに過去の失敗を並べても守られ方は揺れます。型・テスト・<code>[gates] forbid</code> に落とせば機械的に効きます。</li>
+              <li><strong>合成は推移しない:</strong> モジュール <code>A</code> と <code>B</code> が単体で合格しても、<code>A + B</code> が動く根拠にはなりません。</li>
+            </ul>
+          </article>
+          <article class="card">
+            <h3>正直な限界</h3>
+            <ul>
+              <li><strong>事業意図の正しさは証明しない:</strong> ゲートが通るのは仕様内の整合性と適合性だけで、仕様そのものが本当の課題に合っているかは別問題です。</li>
+              <li><strong>有界モデル検査は指定ステップ内だけ:</strong> <code>xiryu</code> の BMC は <code>horizon</code> までしかカバーせず、<code>trace check</code> も <code>not a proof</code> と出力します。</li>
+              <li><strong>外部副作用は巻き戻せない:</strong> 壊れた本番データ・送信済みメール・確定した課金は BoDD でも <code>xiryu</code> でも自動復旧できません。</li>
+              <li><strong>ガードの運用規律が必要:</strong> <code>pre_tool_guard.sh</code> の効力は、<code>BODD_PHASE=A</code> を人間承認の作業に限定し、ブランチ保護と組み合わせる運用に依存します。</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 9. Multi-Language Quickstart -->
+    <section class="section section-alt" id="quickstart">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">多言語クイックスタート</span>
+          <h2>スキルを入れ、プロジェクト直下に <code>bodd.toml</code> を置くだけ</h2>
+          <p>
+            組み込みプリセットは Rust・TypeScript・Python・Go の4言語です。Swift・Java・Kotlin・C#・Ruby など任意の言語は、<code>lang = &quot;custom&quot;</code> と <code>[commands] test</code> を指定すればそのまま動きます。
+          </p>
+        </div>
+
+        <h3 style="margin: 0 0 12px; font-size: 1.05rem;">1. 言語別の <code>bodd.toml</code> を選ぶ</h3>
+        <div class="tabs">
+          <input type="radio" name="lang-tab" id="tab-rust" checked>
+          <input type="radio" name="lang-tab" id="tab-ts">
+          <input type="radio" name="lang-tab" id="tab-python">
+          <input type="radio" name="lang-tab" id="tab-go">
+          <input type="radio" name="lang-tab" id="tab-custom">
+
+          <div class="tab-labels" role="tablist" aria-label="言語別マニフェスト例">
+            <label for="tab-rust">Rust</label>
+            <label for="tab-ts">TypeScript</label>
+            <label for="tab-python">Python</label>
+            <label for="tab-go">Go</label>
+            <label for="tab-custom">custom（任意言語）</label>
+          </div>
+
+          <div class="tab-panels">
+            <div class="tab-panel panel-rust">
+              <div class="code-block">
+                <div class="code-header">
+                  <span class="title">bodd.toml &mdash; Rust（cargo + clippy）</span>
+                  <button class="copy-btn" type="button" data-copy-target="toml-rust-ja">コピー</button>
+                </div>
+                <pre><code id="toml-rust-ja">lang = "rust"
+
+[boundary]
+spec_paths = [
+  "crates/*-spec/",
+  "crates/*-impl/tests/",
+  "bodd.toml",
+]
+
+[volatile]
+impl_paths = [
+  "crates/*-impl/src/",
+]
+
+[gates]
+forbid = [
+  # "sym:crates/coupon-impl/src/lib.rs:method:DefaultCouponService[CouponService]::plan_apply=&gt;sym:crates/coupon-spec/src/lib.rs:method:CouponRepository::increment_usage",
+]
+skip_codegraph = false</code></pre>
+              </div>
+            </div>
+
+            <div class="tab-panel panel-ts">
+              <div class="code-block">
+                <div class="code-header">
+                  <span class="title">bodd.toml &mdash; TypeScript（Vitest / tsc）</span>
+                  <button class="copy-btn" type="button" data-copy-target="toml-ts-ja">コピー</button>
+                </div>
+                <pre><code id="toml-ts-ja">lang = "ts"
+
+[boundary]
+spec_paths = [
+  "src/**/spec.ts",
+  "src/**/conformance.ts",
+  "src/**/*.impl.test.ts",
+  "bodd.toml",
+]
+
+[volatile]
+impl_paths = [
+  "src/**/*.impl.ts",
+]
+
+[gates]
+skip_codegraph = false</code></pre>
+              </div>
+            </div>
+
+            <div class="tab-panel panel-python">
+              <div class="code-block">
+                <div class="code-header">
+                  <span class="title">bodd.toml &mdash; Python（pytest プリセット）</span>
+                  <button class="copy-btn" type="button" data-copy-target="toml-python-ja">コピー</button>
+                </div>
+                <pre><code id="toml-python-ja">lang = "python"
+
+[boundary]
+spec_paths = [
+  "src/**/spec.py",
+  "src/**/conformance.py",
+  "tests/**/test_*.py",
+  "bodd.toml",
+]
+
+[volatile]
+impl_paths = [
+  "src/**/impl.py",
+]
+
+[gates]
+skip_codegraph = false</code></pre>
+              </div>
+            </div>
+
+            <div class="tab-panel panel-go">
+              <div class="code-block">
+                <div class="code-header">
+                  <span class="title">bodd.toml &mdash; Go（go test）</span>
+                  <button class="copy-btn" type="button" data-copy-target="toml-go-ja">コピー</button>
+                </div>
+                <pre><code id="toml-go-ja">lang = "go"
+
+[boundary]
+spec_paths = [
+  "pkg/*/spec/",
+  "pkg/*/impl/*_test.go",
+  "bodd.toml",
+]
+
+[volatile]
+impl_paths = [
+  "pkg/*/impl/",
+]
+
+[commands]
+# 必要に応じて上書き:
+# lint = "golangci-lint run"
+
+[gates]
+skip_codegraph = false</code></pre>
+              </div>
+            </div>
+
+            <div class="tab-panel panel-custom">
+              <div class="code-block">
+                <div class="code-header">
+                  <span class="title">bodd.toml &mdash; custom（Swift / Java / Kotlin / C# / Ruby / Python 標準ライブラリ等）</span>
+                  <button class="copy-btn" type="button" data-copy-target="toml-custom-ja">コピー</button>
+                </div>
+                <pre><code id="toml-custom-ja">lang = "custom"
+
+[boundary]
+spec_paths = [
+  "src/quota/spec.py",
+  "src/quota/conformance.py",
+  "tests/test_quota.py",
+  "bodd.toml",
+]
+
+[volatile]
+impl_paths = [
+  "src/quota/impl.py",
+]
+
+[commands]
+# lint = "swiftlint"
+test = "python3 -m unittest discover -s tests -v"
+
+[gates]
+skip_codegraph = true</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="margin: 28px 0 12px; font-size: 1.05rem;">2. インストール（<code>npx skills</code> または手動シンボリックリンク）</h3>
+        <div class="grid-2">
+          <div class="code-block">
+            <div class="code-header">
+              <span class="title">npx skills で導入する</span>
+              <button class="copy-btn" type="button" data-copy-target="qs-npx-ja">コピー</button>
+            </div>
+            <pre><code id="qs-npx-ja"># 5スキルをまとめて導入
+npx skills add CAPHTECH/boundary-driven-dev
+
+# 個別の専門スキルだけ導入する場合
+npx skills add CAPHTECH/boundary-driven-dev --skill bodd-architect
+npx skills add CAPHTECH/boundary-driven-dev --skill bodd-extract
+npx skills add CAPHTECH/boundary-driven-dev --skill bodd-incident
+npx skills add CAPHTECH/boundary-driven-dev --skill bodd-implementer</code></pre>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span class="title">クローンして各エージェントへリンクする</span>
+              <button class="copy-btn" type="button" data-copy-target="qs-symlink-ja">コピー</button>
+            </div>
+            <pre><code id="qs-symlink-ja">git clone https://github.com/CAPHTECH/boundary-driven-dev.git
+cd boundary-driven-dev
+
+for dir in \
+  ~/.gemini/config/skills \
+  ~/.agents/skills \
+  ~/.claude/skills \
+  ~/.codex/skills; do
+  mkdir -p "$dir"
+  for s in boundary-driven-dev bodd-architect bodd-extract bodd-incident bodd-implementer; do
+    ln -sfn "$(pwd)/skills/$s" "$dir/$s"
+  done
+done</code></pre>
+          </div>
+        </div>
+
+        <div class="code-block" style="margin-top: 20px;">
+          <div class="code-header">
+            <span class="title">3. 日常の検証とリセット（対象プロジェクトのルートから実行）</span>
+            <button class="copy-btn" type="button" data-copy-target="qs-run-ja">コピー</button>
+          </div>
+          <pre><code id="qs-run-ja"># 境界不変・lint・conformance test・codegraphen ゲートを一括検証
+&lt;skill-dir&gt;/scripts/verify_boundary.sh
+
+# 揮発ファイルを空の Hole スタブに戻す（単体 / bodd.toml の全対象一括）
+&lt;skill-dir&gt;/scripts/reset_impl.sh crates/coupon-impl/src/lib.rs
+&lt;skill-dir&gt;/scripts/reset_impl.sh --all --manifest bodd.toml
+
+# Phase B 中の境界ファイル編集を書き込み前に遮断（違反時は exit 2）
+&lt;skill-dir&gt;/scripts/pre_tool_guard.sh crates/coupon-spec/src/lib.rs</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>BoDD &mdash; 境界駆動開発</strong> &middot; MIT License &middot; CAPHTECH
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/CAPHTECH/boundary-driven-dev" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/CAPHTECH/boundary-driven-dev/blob/main/docs/philosophy.md" rel="noopener noreferrer">設計思想</a>
+        <a href="https://github.com/CAPHTECH/codegraphen" rel="noopener noreferrer">codegraphen</a>
+        <a href="https://github.com/CAPHTECH/xiryu" rel="noopener noreferrer">xiryu</a>
+        <a href="../" lang="en" hreflang="en">EN</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var buttons = document.querySelectorAll('.copy-btn[data-copy-target]');
+      buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var id = btn.getAttribute('data-copy-target');
+          var el = document.getElementById(id);
+          if (!el) return;
+          var text = el.textContent;
+          if (!navigator.clipboard) return;
+          navigator.clipboard.writeText(text).then(function () {
+            var orig = btn.textContent;
+            btn.textContent = 'コピー済み';
+            btn.setAttribute('data-copied', 'true');
+            setTimeout(function () {
+              btn.textContent = orig;
+              btn.removeAttribute('data-copied');
+            }, 1400);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
