@@ -1,0 +1,20 @@
+lang = "custom"
+
+[boundary]
+spec_paths = [
+  "src/quota/spec.py",
+  "src/quota/conformance.py",
+  "tests/test_quota.py",
+  "bodd.toml",
+]
+
+[volatile]
+impl_paths = [
+  "src/quota/impl.py",
+]
+
+[commands]
+test = "python3 -m unittest discover -s tests -v"
+
+[gates]
+skip_codegraph = true

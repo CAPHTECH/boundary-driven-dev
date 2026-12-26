@@ -1,0 +1,22 @@
+lang = "rust"
+
+[boundary]
+spec_paths = [
+  "crates/*-spec/",
+  "crates/*-impl/tests/",
+  "spec/",
+  "bodd.toml",
+]
+
+[volatile]
+impl_paths = [
+  "crates/*-impl/src/",
+]
+
+[gates]
+# Symbol IDs are relative to the enclosing git repository root.
+# If you copy examples/rust-coupon/ into its own standalone git repo, remove the "examples/rust-coupon/" prefix.
+forbid = [
+  "sym:examples/rust-coupon/crates/coupon-impl/src/lib.rs:method:DefaultCouponService[CouponService]::plan_apply=>sym:examples/rust-coupon/crates/coupon-spec/src/lib.rs:method:CouponRepository::increment_usage",
+]
+skip_codegraph = false
