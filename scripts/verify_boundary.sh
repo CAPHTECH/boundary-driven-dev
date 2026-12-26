@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Phase B（実装・再生成モード）の検証ゲート
-# 対象プロジェクトルートをカレントディレクトリにして実行すること。
-# 使い方:
+# Phase B (Implementation & Regeneration Mode) verification gate.
+# Run from the target project root directory.
+# Usage:
 #   <skill-dir>/scripts/verify_boundary.sh [rust|ts] [spec_path_glob...]
-# 例:
+# Examples:
 #   <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
 #   <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
 #
-# 環境変数:
-#   SKIP_CODEGRAPH=1        Step [4/4] の codegraphen 構造ゲートをスキップ
-#   CODEGRAPH_FORBID="..."  "from=>target" ペア（改行または ; 区切り）で禁止呼び出しパスを検証
+# Environment variables:
+#   SKIP_CODEGRAPH=1        Skip the codegraphen structural gate in Step [4/4]
+#   CODEGRAPH_FORBID="..."  Verify forbidden call paths given as "from=>target" pairs (newline- or ;-separated)
 
 LANG_MODE="${1:-rust}"
 shift || true

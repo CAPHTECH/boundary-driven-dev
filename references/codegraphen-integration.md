@@ -1,67 +1,67 @@
 # `codegraphen` Integration Reference (v0.15.0+)
 
-`boundary-driven-dev` の境界設計・再生成・副作用隔離を、`codegraphen` のコードグラフ解析と不変条件検証で補強するガイド。
+A guide for strengthening `boundary-driven-dev` boundary design, regeneration, and side-effect isolation using `codegraphen` code graph analysis and invariant verification.
 
-> **適用方針**: 新規の小規模クレート（100行前後）では `verify_boundary.sh` の `[1/4]`〜`[3/4]` だけでも十分だが、**既存コードへの境界切り出し（Brownfield Phase A）**・**複数クレート**・**継続運用時の境界腐敗防止**で `codegraphen` の効果が最大化される。
-
----
-
-## 前提設定
-- `.gitignore` に `.codegraphen/` を追加する（`index.db` がリポジトリ直下に生成されるため）。
-- CLI または MCP Server（`codegraphen`）のどちらからでも利用可能。
+> **Adoption guidance**: For small greenfield crates (~100 lines), steps `[1/4]` through `[3/4]` of `verify_boundary.sh` are often enough. `codegraphen` provides the most value for **brownfield boundary extraction (Phase A)**, **multi-crate workspaces**, and **preventing boundary drift over time**.
 
 ---
 
-## 局面別の標準レシピ
+## Prerequisites
+- Add `.codegraphen/` to `.gitignore` (because `index.db` is created at the repository root).
+- Usable via either the CLI or the `codegraphen` MCP server.
 
-### 1. Phase A（既存コードへの導入・`SPEC_GAP` 解消）
-実装本体を丸ごと読む前に、構造だけを低トークンで把握して境界（Port / Trait）を切る。
+---
 
-| 目的 | MCP ツール | CLI 例 |
+## Stage-by-Stage Recipes
+
+### 1. Phase A (Brownfield Adoption & Resolving `SPEC_GAP`)
+Understand the structure at low token cost before reading full implementations, then cut Port / Trait boundaries.
+
+| Goal | MCP Tool | CLI Example |
 | --- | --- | --- |
-| 全体構造・シグネチャ把握 | `codegraph_overview(level: "symbols", signatures_only: true, budget: 25)` | `codegraphen overview --level symbols --signatures --budget 25` |
-| Port / Trait 境界を切る最小切断点の特定 | `codegraph_cut(from: "<entry>", to: "<side_effect>")` | `codegraphen cut <entry> <side_effect>` |
-| 境界変更・`SPEC_GAP` 解消の影響範囲見積もり | `codegraph_impact(target: "<sym>", summary: true, tests_minimal: true)` | `codegraphen impact <sym> --summary --tests-minimal` |
-| 循環依存の事前確認 | `codegraph_cycles()` | `codegraphen cycles` |
+| Survey overall structure & signatures | `codegraph_overview(level: "symbols", signatures_only: true, budget: 25)` | `codegraphen overview --level symbols --signatures --budget 25` |
+| Find minimal cut point for Port / Trait boundary | `codegraph_cut(from: "<entry>", to: "<side_effect>")` | `codegraphen cut <entry> <side_effect>` |
+| Estimate blast radius of boundary / `SPEC_GAP` changes | `codegraph_impact(target: "<sym>", summary: true, tests_minimal: true)` | `codegraphen impact <sym> --summary --tests-minimal` |
+| Check for existing dependency cycles | `codegraph_cycles()` | `codegraphen cycles` |
 
-### 2. Phase B（検証ゲート・副作用漏れの機械検出）
-`scripts/verify_boundary.sh` の Step `[4/4]` が以下を自動実行する（`codegraphen` 未導入時は自動スキップ、`SKIP_CODEGRAPH=1` で明示スキップ可）:
+### 2. Phase B (Verification Gate & Detecting Side-Effect Leaks)
+Step `[4/4]` of `scripts/verify_boundary.sh` runs the following automatically (auto-skipped when `codegraphen` is not installed; explicitly skippable with `SKIP_CODEGRAPH=1`):
 
-1. `codegraphen sync . --json` — インデックスを最新化
-2. `codegraphen cycles --repo . --json` — 循環依存が `[]` でなければ FAIL
-3. `codegraphen audit --repo . --json` — `layer_order_violations` が `0` 以外なら FAIL
-4. `codegraphen diff-impact --repo . --git-diff --summary` — 変更差分の影響範囲と健全性を表示
-5. `CODEGRAPH_FORBID` 指定時 — `codegraphen verify --from <FROM> --target <TARGET> --include-possible --json` で禁止到達パスが `safe` でなければ FAIL
+1. `codegraphen sync . --json` — Refresh the graph index.
+2. `codegraphen cycles --repo . --json` — Fail if dependency cycles are not `[]`.
+3. `codegraphen audit --repo . --json` — Fail if `layer_order_violations` is non-zero.
+4. `codegraphen diff-impact --repo . --git-diff --summary` — Print blast radius and health summary for the current diff.
+5. When `CODEGRAPH_FORBID` is set — Run `codegraphen verify --from <FROM> --target <TARGET> --include-possible --json` and fail if any forbidden call path is not `"safe"`.
 
-**禁止呼び出しパスの指定例（`CODEGRAPH_FORBID`）**:
+**Example forbidden call path (`CODEGRAPH_FORBID`)**:
 ```bash
 cd <project-root> && \
 CODEGRAPH_FORBID="sym:crates/coupon-impl/src/lib.rs:function:build_apply_plan=>sym:crates/coupon-spec/src/lib.rs:method:CouponRepository::increment_usage" \
   <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
 ```
-複数ルールは `;` または改行で区切る。
+Separate multiple rules with `;` or newlines.
 
-**未解決の標準ライブラリ／外部 I/O 漏れチェック（Phase B 完了前）**:
-`SystemTime::now`・`env::var`・`fs::*` などの外部依存は `unresolved` エッジに現れる。Phase B 完了前に必ず確認する：
+**Unresolved stdlib / external I/O leak check (before completing Phase B)**:
+External dependencies such as `SystemTime::now`, `env::var`, and `fs::*` appear as `unresolved` edges. Always inspect them before finishing Phase B:
 - MCP: `codegraph_callees(target: "<impl_entry_cell_id>", depth: 3, include_unresolved: true)`
 - CLI: `codegraphen callees "<impl_entry_cell_id>" --depth 3 --include-unresolved`
 
-### 3. リセット前（`<skill-dir>/scripts/reset_impl.sh` 前の再生成可能性チェック）
-`*-impl` を捨てる前に、外部クレートが `*-spec` を迂回して `*-impl` 内部シンボルに直接依存していないか確認する：
+### 3. Pre-Reset (Regenerability Check before `<skill-dir>/scripts/reset_impl.sh`)
+Before discarding `*-impl`, confirm no external crate bypasses `*-spec` to depend directly on `*-impl` internals:
 - MCP: `codegraph_callers(target: "<impl_symbol>")` / `codegraph_scenario(mode: "what-if", target: "<impl_symbol>")`
 - CLI: `codegraphen callers "<impl_symbol>"` / `codegraphen scenario --mode what-if --target "<impl_symbol>"`
 
 ---
 
-## `codegraphen 0.15.0` の既知の注意点（実測済み）
+## Known Caveats in `codegraphen 0.15.0` (Verified)
 
-1. **`verify` は `unsafe` でも終了コード `0` を返す**
-   - 必ず `--json` 出力の `"status": "safe"` / `"unsafe"` を検査する（`verify_boundary.sh` は対応済み）。
-2. **`verify --before` は関数内の文順序ではなくコールグラフ到達性を検査する**
-   - 同一関数内から `build_plan()` と `commit_plan()` の両方を順に呼ぶ場合、`commit_plan` への直接エッジが存在するため `--before` は `VIOLATED` になる。フェーズ分離を検証する場合は「`build_plan` から `increment_usage`（副作用）への到達禁止（`forbidden`）」として書く。
-3. **`macro_rules!` 生成テストは静的インデックスで展開されない**
-   - Rust では `tests/conformance.rs` に明示的な `#[test]` 関数を書くことで、`codegraphen` のテストカバレッジ解析・最小テスト計画にも反映される（`references/rust-conformance.md` 参照）。
-4. **Trait / Interface 越しの呼び出しは `open_with_obstructions` になりやすい**
-   - Port を多用する構造上、`possible_calls` / `implements_method` が増えるのは正常。必要に応じて `codegraph_resolve` や `codegraph_evidence(action: "lsp-resolve")` で確定できる。
-5. **値レベル・業務ルールの矛盾は検出できない**
-   - 例: 「`now == expires_at` が `Ok` か `Err(Expired)` か」の矛盾は `codegraphen` ではなく契約テスト（および Phase B の `SPEC_GAP` 停止）で防ぐ。
+1. **`verify` exits with code `0` even when status is `unsafe`**
+   - Always inspect `"status": "safe"` / `"unsafe"` in the `--json` output (`verify_boundary.sh` already handles this).
+2. **`verify --before` checks call-graph reachability, not statement order within a function**
+   - When a single function calls both `build_plan()` and `commit_plan()` in sequence, a direct edge to `commit_plan` exists, so `--before` reports `VIOLATED`. Express phase separation as a forbidden reachability rule instead (e.g., `build_plan` must not reach `increment_usage`).
+3. **`macro_rules!`-generated tests are not expanded in the static index**
+   - In Rust, write explicit `#[test]` functions in `tests/conformance.rs` so they appear in `codegraphen` test-coverage analysis and minimal test plans (see `references/rust-conformance.md`).
+4. **Calls through Traits / Interfaces often report `open_with_obstructions`**
+   - Increased `possible_calls` / `implements_method` edges are expected in Port-heavy designs. Use `codegraph_resolve` or `codegraph_evidence(action: "lsp-resolve")` when resolution is needed.
+5. **Value-level and business-rule contradictions are not detected**
+   - For example, contradictions like whether `now == expires_at` returns `Ok` or `Err(Expired)` must be caught by conformance tests (and Phase B stopping with `SPEC_GAP`), not by `codegraphen`.

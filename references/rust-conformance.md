@@ -1,26 +1,26 @@
 # Rust Conformance Test Reference
 
-Cargo Workspace で `*-spec`（永続）と `*-impl`（揮発）を物理分離し、テストランナーも `tests/conformance.rs`（永続）へ隔離する標準パターン。
+Standard pattern for physically separating `*-spec` (persistent) and `*-impl` (volatile) in a Cargo workspace, while isolating the test runner in `tests/conformance.rs` (persistent).
 
 ## Directory Layout
 ```text
 crates/
 ├── <feature>-spec/
-│   ├── Cargo.toml             # 依存は最小限（外部I/Oクレートを入れない）
+│   ├── Cargo.toml             # Minimal dependencies (no external I/O crates)
 │   └── src/
-│       ├── lib.rs             # ドメイン型, Error, Port Trait, 契約 Trait
-│       └── conformance.rs     # 任意の T: Trait を検証する関数群 (+ 任意マクロ)
+│       ├── lib.rs             # Domain types, Error, Port traits, contract trait
+│       └── conformance.rs     # Generic contract test functions for any T: Trait (+ optional macro)
 └── <feature>-impl/
-    ├── Cargo.toml             # <feature>-spec にのみ依存
+    ├── Cargo.toml             # Depends only on <feature>-spec
     ├── src/
-    │   └── lib.rs             # 【揮発】実装（reset_impl.sh で丸ごと再生成）
+    │   └── lib.rs             # [Volatile] Implementation (regenerated wholesale via reset_impl.sh)
     └── tests/
-        └── conformance.rs     # 【永続】契約テスト呼び出しランナー（明示的 #[test]）
+        └── conformance.rs     # [Persistent] Conformance test runner (explicit #[test] functions)
 ```
 
-> **なぜ `tests/conformance.rs` に分離するのか？**
-> - TypeScript 版の `gen.impl.test.ts` と同じ対称構造になり、`reset_impl.sh` で `src/lib.rs` を空にしても契約テストが絶対に消えない。
-> - `macro_rules!` 生成ではなく明示的な `#[test]` 関数として書くことで、`codegraphen`（静的 AST 解析）からもテスト呼び出し関係が可視化される。
+> **Why separate into `tests/conformance.rs`?**
+> - Matches the symmetric layout of TypeScript's `gen.impl.test.ts` so clearing `src/lib.rs` with `reset_impl.sh` never deletes the conformance tests.
+> - Writing explicit `#[test]` functions instead of `macro_rules!` expansion keeps test call edges visible to static AST analysis in `codegraphen`.
 
 ## `crates/<feature>-spec/src/lib.rs`
 ```rust
@@ -34,7 +34,7 @@ pub enum DomainError {
     Overflow,
 }
 
-/// 契約: 事前条件・事後条件を Doc コメントに明記する
+/// Contract: Document preconditions and postconditions explicitly in doc comments.
 pub trait Calculator {
     fn compute(&self, input: Amount) -> Result<Amount, DomainError>;
 }
@@ -61,7 +61,7 @@ pub fn contract_overflow_guard<C: Calculator>(calc: &C) {
 }
 ```
 
-## `crates/<feature>-impl/src/lib.rs` (Phase A の空スタブ)
+## `crates/<feature>-impl/src/lib.rs` (Phase A empty stub)
 ```rust
 use feature_spec::{Amount, Calculator, DomainError};
 
@@ -69,12 +69,12 @@ pub struct DefaultCalculator;
 
 impl Calculator for DefaultCalculator {
     fn compute(&self, _input: Amount) -> Result<Amount, DomainError> {
-        todo!("ASSUMPTION_NEEDED: [Q1] 端数処理の仕様確定後に実装")
+        todo!("ASSUMPTION_NEEDED: [Q1] Implement after rounding rules are finalized")
     }
 }
 ```
 
-## `crates/<feature>-impl/tests/conformance.rs` (永続ランナー)
+## `crates/<feature>-impl/tests/conformance.rs` (persistent runner)
 ```rust
 use feature_impl::DefaultCalculator;
 use feature_spec::conformance;
@@ -95,9 +95,9 @@ fn overflow_guard() {
 }
 ```
 
-## 検証コマンド（Phase B）
-対象プロジェクトルートをカレントディレクトリにして実行する：
+## Verification Command (Phase B)
+Run from the target project root:
 ```bash
 cd <project-root> && <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
 ```
-`CODEGRAPH_FORBID` による禁止呼び出し検証を組み合わせる場合は [codegraphen-integration.md](./codegraphen-integration.md) を参照。
+To combine this with forbidden call-path checks via `CODEGRAPH_FORBID`, see [codegraphen-integration.md](./codegraphen-integration.md).

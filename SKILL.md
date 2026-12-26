@@ -11,95 +11,95 @@ description: >
 
 # Boundary-Driven Development
 
-> **Persistent Boundaries, Disposable Implementations**（永続する境界、使い捨ての実装）
+> **Persistent Boundaries, Disposable Implementations**
 
-AIの「勝手な補間（全知モード）」を防ぎ、**永続する境界（`spec`・Port・契約テスト）**と**いつでも空（Hole）に戻して再生成できる実装（`impl`）**を分離して開発するスキル。
+This skill prevents AI agents from silently filling in missing requirements ("omniscient mode") by separating **persistent boundaries** (`spec`, Ports, conformance tests) from **implementations** (`impl`) that can be reset to an empty stub (Hole) and regenerated from scratch at any time.
 
 ## Core Pillars
 
-1. **Ambiguity-First Spec**: 曖昧さを実装前に `[Q1]`, `[Q2]`... として列挙し、推測で埋めない。
-2. **Hole Stubbing & Regeneration**: 実装は空スタブ（Hole）から始め、必要ならツギハギ修正せずゼロから再生成する。
-3. **Conformance & Graph Gates**: 契約テストと任意の構造解析（`codegraphen` 等）で境界保全・副作用隔離を機械検証する。
-4. **`SPEC_GAP` Escape Hatch**: 仕様の矛盾や不足を実装側で握りつぶさず、即停止して境界設計（Phase A）へ差し戻す。
+1. **Ambiguity-First Spec**: List every ambiguity upfront as `[Q1]`, `[Q2]`, ... instead of guessing.
+2. **Hole Stubbing & Regeneration**: Start implementations from an empty stub (Hole), and regenerate from scratch instead of making patchwork edits.
+3. **Conformance & Graph Gates**: Mechanically verify boundary integrity and side-effect isolation with conformance tests and optional structural analysis (`codegraphen`, etc.).
+4. **`SPEC_GAP` Escape Hatch**: Never swallow spec contradictions or missing requirements inside the implementation. Stop immediately and send them back to boundary design (Phase A).
 
 ---
 
 ## Mode Routing
 
-ユーザーの依頼内容に応じて、以下の2つのモードのいずれか1つだけを実行すること。**1つのターン・セッションで両方を混ぜてはならない。**
+Execute **exactly one** of the two modes below based on the user's request. **Never mix both modes in a single turn or session.**
 
-- **Phase A（Architect / 境界設計モード）**
-  - トリガー: 新機能の設計、既存コードへの境界切り出し、仕様変更、`SPEC_GAP` の解消、型・契約テストの定義。
-  - 権限: `*-spec`（または `spec.*` / `conformance.*`）の編集、および初回のみ `*-impl` の空スタブと永続テストランナー（`tests/conformance.rs` / `*.impl.test.ts`）の作成を許可。実装の中身は書かない。
-- **Phase B（Implementer / 実装・再生成モード）**
-  - トリガー: 確定した `spec` に対する `impl` の実装、再生成、アルゴリズム差し替え。
-  - 権限: `*-impl/src/`（または `*.impl.ts`）の編集のみ。`spec` と永続テストランナー（`tests/conformance.rs` / `*.impl.test.ts`）は完全読み取り専用。
+- **Phase A (Architect / Boundary Design Mode)**
+  - Triggers: Designing new features, extracting boundaries from existing code, changing specs, resolving `SPEC_GAP` reports, defining types and conformance tests.
+  - Permissions: Allowed to edit `*-spec` (or `spec.*` / `conformance.*`), and on initial setup only, create the empty stub in `*-impl` and the persistent test runner (`tests/conformance.rs` / `*.impl.test.ts`). Do not write implementation logic.
+- **Phase B (Implementer / Implementation & Regeneration Mode)**
+  - Triggers: Implementing, regenerating, or swapping algorithms in `impl` against a finalized `spec`.
+  - Permissions: Allowed to edit `*-impl/src/` (or `*.impl.ts`) only. `spec` and persistent test runners (`tests/conformance.rs` / `*.impl.test.ts`) are strictly read-only.
 
 ---
 
-## Phase A: Architect Mode (境界設計)
+## Phase A: Architect Mode (Boundary Design)
 
 ### Strict Rules
-1. **実装の完全禁止**: ビジネスロジック、計算式、外部I/Oの実装を書かない。実装ファイルは `todo!("ASSUMPTION_NEEDED: [Q1] ...")` または `throw new Error("TODO: ASSUMPTION_NEEDED: [Q1] ...")` のみの空スタブにする。
-2. **推測の禁止**: 要件に明記されていない数値、端数処理、エラー挙動、権限、タイムアウトなどを勝手に決めない。すべて `[Q1]`, `[Q2]` として列挙する。
-3. **副作用の隔離**: 時刻、乱数、環境変数、DB、HTTP、FS などの外部依存はすべて Port（Trait / Interface）として切り出し、注入する設計にする。
-4. **契約テストの分離**: テストは実装に依存せず、任意の実装に対して実行できる Conformance Test として `spec` 側に配置し、ランナーは永続ファイル（`tests/conformance.rs` / `gen.impl.test.ts`）に分離する。
+1. **No Implementation**: Do not write business logic, formulas, or external I/O. Implementation files must contain only empty stubs: `todo!("ASSUMPTION_NEEDED: [Q1] ...")` or `throw new Error("TODO: ASSUMPTION_NEEDED: [Q1] ...")`.
+2. **No Guessing**: Never invent numbers, rounding rules, error behaviors, permissions, or timeouts that are not explicitly specified in the requirements. List every one as `[Q1]`, `[Q2]`, ...
+3. **Isolate Side Effects**: Extract all external dependencies (time, randomness, environment variables, DB, HTTP, FS, etc.) behind Ports (Traits / Interfaces) and inject them.
+4. **Separate Conformance Tests**: Place implementation-independent conformance tests on the `spec` side so they can run against any implementation, and isolate the runner in a persistent file (`tests/conformance.rs` / `gen.impl.test.ts`).
 
 ### Language & Tool References
-対象言語・構成に応じて、必ず以下のリファレンスを参照してからコードを生成すること：
+Always read the relevant reference before generating code for the target language or setup:
 - Rust: [rust-conformance.md](./references/rust-conformance.md)
 - TypeScript: [ts-conformance.md](./references/ts-conformance.md)
-- 既存コード改修 / 複数クレート / `codegraphen` 利用時: [codegraphen-integration.md](./references/codegraphen-integration.md)
+- Brownfield refactoring / multi-crate workspaces / using `codegraphen`: [codegraphen-integration.md](./references/codegraphen-integration.md)
 
-### Output Order (厳守)
-1. **未確認事項リスト (`[Q1]`, `[Q2]`...)**: 曖昧な仕様・エッジケース・選択肢を最初に列挙する。
-2. **境界定義 (`spec`)**: ドメイン型、エラー型、Port、契約となる Trait / Interface。
-3. **契約テスト (`conformance`)**: 具体例テスト、不変条件（Invariants）、未確定部分は `todo!("[Q1]")`。
-4. **空スタブ (`impl`) & 永続テストランナー**: 空スタブ（`todo!()` のみ）と、`tests/conformance.rs` / `*.impl.test.ts`。
+### Output Order (Mandatory)
+1. **Open Questions (`[Q1]`, `[Q2]`, ...)**: List ambiguous requirements, edge cases, and options first.
+2. **Boundary Definitions (`spec`)**: Domain types, error types, Ports, and contract Traits / Interfaces.
+3. **Conformance Tests (`conformance`)**: Example-based tests, invariants, and `todo!("[Q1]")` placeholders for unresolved behavior.
+4. **Empty Stub (`impl`) & Persistent Test Runner**: Empty stub (`todo!()` only) plus `tests/conformance.rs` / `*.impl.test.ts`.
 
-### Phase A → Phase B ハンドオフ
-Phase A の `[Q1]..` をすべて解消し契約テストから `todo!()` を撤去したら、**必ず `git commit` でベースラインを確定**してから Phase B（別セッション／別 subagent 推奨）を開始する。`.gitignore` に `.codegraphen/` を含めること。
+### Phase A -> Phase B Handoff
+Once every `[Q1]..` from Phase A is resolved and all `todo!()` placeholders are removed from the conformance tests, **always lock the baseline with `git commit`** before starting Phase B (a separate session or subagent is recommended). Ensure `.codegraphen/` is listed in `.gitignore`.
 
 ---
 
-## Phase B: Implementer Mode (実装・再生成)
+## Phase B: Implementer Mode (Implementation & Regeneration)
 
 ### Strict Rules
-1. **Read-Only Spec**: `spec` / `conformance` / 永続テストランナー（`tests/conformance.rs`, `*.impl.test.ts`）は1文字も変更しない。
-2. **ゼロからの再生成**: 既存の `impl` にツギハギ修正をせず、必要なら [reset_impl.sh](./scripts/reset_impl.sh)（`<skill-dir>/scripts/reset_impl.sh`）で空にしてからゼロから書き直す。
-3. **Reward Hacking 禁止**: テスト入力に対するハードコードを禁止する。Docコメントと不変条件を一般化して満たすこと。
-4. **雑な回避の禁止**: `unwrap()`, `expect()`, `panic!()`, `any`, 空の `catch`、根拠のないマジックナンバー、Port を迂回した直接 I/O（`SystemTime::now`, `env::var`, `fs::*` 等）を禁止する。
-5. **Escape Hatch (`SPEC_GAP`)**: 実装中に「`spec` の型で表現できない」「契約テスト同士が矛盾している」「仕様にないエッジケースの判断が必要」と気づいたら、**推測で続行せず即座に停止**し、以下を出力する：
+1. **Read-Only Spec**: Do not modify a single character in `spec`, `conformance`, or persistent test runners (`tests/conformance.rs`, `*.impl.test.ts`).
+2. **Regenerate from Scratch**: Do not apply patchwork edits to an existing `impl`. When needed, reset it to an empty Hole stub with [reset_impl.sh](./scripts/reset_impl.sh) (`<skill-dir>/scripts/reset_impl.sh`) and rewrite from scratch.
+3. **No Reward Hacking**: Do not hardcode outputs for test inputs. Generalize to satisfy the doc comments and invariants.
+4. **No Sloppy Shortcuts**: Do not use `unwrap()`, `expect()`, `panic!()`, `any`, empty `catch` blocks, unjustified magic numbers, or direct I/O bypassing Ports (`SystemTime::now`, `env::var`, `fs::*`, etc.).
+5. **Escape Hatch (`SPEC_GAP`)**: If during implementation you find that the `spec` types cannot express the requirement, conformance tests contradict each other, or an unspecified edge case requires a decision, **stop immediately instead of guessing** and report:
    ```text
-   SPEC_GAP: <該当ファイル/シンボル> / <矛盾・不足の内容> / <Phase Aで決めるべき事項>
+   SPEC_GAP: <file/symbol> / <contradiction or missing detail> / <decision required in Phase A>
    ```
 
 ### Workflow
-1. 対象の `spec` と `conformance` を読み込む。
-2. 対象の `impl` ファイルのみをゼロから実装する。
-3. 対象プロジェクトルートをカレントディレクトリにして、[verify_boundary.sh](./scripts/verify_boundary.sh)（`<skill-dir>/scripts/verify_boundary.sh`）を実行し、`spec` 未改変・Lint・全契約テスト（0件通過禁止）・`codegraphen` 構造ゲート（導入時）の通過を確認する。
-   - Rust 例:
+1. Read the target `spec` and `conformance` files.
+2. Implement only the target `impl` file(s) from scratch.
+3. Run [verify_boundary.sh](./scripts/verify_boundary.sh) (`<skill-dir>/scripts/verify_boundary.sh`) from the target project root to verify unmodified `spec` files, lints, all conformance tests (0-test runs are rejected), and the `codegraphen` structural gate (when installed).
+   - Rust example:
      ```bash
      cd <project-root> && <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
      ```
-   - TypeScript 例:
+   - TypeScript example:
      ```bash
      cd <project-root> && <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
      ```
-4. `codegraphen` が使える場合は、実装エントリの `codegraph_callees(include_unresolved: true)` で Port 迂回 I/O や `unwrap`/`expect`/`panic!` が混入していないか確認する（詳細は [codegraphen-integration.md](./references/codegraphen-integration.md)）。
-5. 失敗時は `impl` のみを修正して再実行する（最大3回）。3回で解決できない場合、または `spec` 側の問題と判断した場合は `SPEC_GAP` を出力して停止する。
+4. When `codegraphen` is available, run `codegraph_callees(include_unresolved: true)` on the implementation entry point to confirm no Port-bypassing I/O or `unwrap`/`expect`/`panic!` slipped in (see [codegraphen-integration.md](./references/codegraphen-integration.md)).
+5. On failure, fix only `impl` and re-run (up to 3 attempts). If the issue is not resolved within 3 attempts, or points to a problem in `spec`, output a `SPEC_GAP` report and stop.
 
-### Output Format (完了時)
-1. 再生成したファイルパス
-2. 採用した設計・アルゴリズム（3行以内）
-3. `verify_boundary.sh`（および `codegraphen`）の実行結果
+### Output Format (On Completion)
+1. Regenerated file path(s)
+2. Design / algorithm chosen (3 lines max)
+3. Output summary of `verify_boundary.sh` (and `codegraphen`, if run)
 
 ---
 
 ## CodeGraph Integration (`codegraphen`)
 
-`codegraphen` がインストールまたは MCP 接続されている環境では、境界設計と検証を以下の3点で強化する（詳細: [codegraphen-integration.md](./references/codegraphen-integration.md)）：
+When `codegraphen` is installed or connected via MCP, strengthen boundary design and verification in three places (details: [codegraphen-integration.md](./references/codegraphen-integration.md)):
 
-- **Phase A（既存改修・`SPEC_GAP` 解消）**: `codegraph_overview(signatures_only: true)` → `codegraph_cut` で最小切断点を特定し、`codegraph_impact(summary: true, tests_minimal: true)` で境界変更の影響範囲を見積もる。
-- **Phase B（検証ゲート）**: `verify_boundary.sh` の Step `[4/4]` で `sync` / `cycles` / `audit`（`layer_order_violations == 0`）/ `diff-impact` / `CODEGRAPH_FORBID`（`verify --include-possible`）を自動実行する。さらに `codegraph_callees(include_unresolved: true)` で副作用漏れを確認する。
-- **リセット前（再生成可能性チェック）**: `codegraph_callers` / `codegraph_scenario(mode: "what-if")` で `*-impl` 内部シンボルへの直接依存がないことを確認する。
+- **Phase A (Brownfield / Resolving `SPEC_GAP`)**: Use `codegraph_overview(signatures_only: true)` -> `codegraph_cut` to locate the minimal cut point, and `codegraph_impact(summary: true, tests_minimal: true)` to estimate the blast radius of boundary changes.
+- **Phase B (Verification Gate)**: Step `[4/4]` of `verify_boundary.sh` automatically runs `sync`, `cycles`, `audit` (`layer_order_violations == 0`), `diff-impact`, and `CODEGRAPH_FORBID` (`verify --include-possible`). Also run `codegraph_callees(include_unresolved: true)` to check for side-effect leaks.
+- **Pre-Reset (Regenerability Check)**: Run `codegraph_callers` / `codegraph_scenario(mode: "what-if")` to confirm no external code depends directly on `*-impl` internals.

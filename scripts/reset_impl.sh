@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 指定した impl ファイルを再生成用の空スタブ（Hole）に戻すスクリプト
-# 安全装置: リポジトリ相対パス（または末尾3要素）に spec / conformance / tests を含むファイルは消さない
-# 使い方:
+# Reset the specified impl file back to an empty Hole stub for regeneration.
+# Safety guard: refuses to reset files whose repo-relative path (or last 3 path segments)
+# contains spec / conformance / tests.
+# Usage:
 #   <skill-dir>/scripts/reset_impl.sh <target_impl_file>
 
 if [ "$#" -ne 1 ]; then
@@ -31,7 +32,7 @@ fi
 if [ -n "$REPO_ROOT" ]; then
   CHECK_PATH="${ABS_TARGET#"$REPO_ROOT"/}"
 else
-  # git 管理外では親ディレクトリの偶然の一致を避けるため末尾3セグメントのみ検査する
+  # Outside git, inspect only the last 3 segments to avoid false matches in parent directories.
   CHECK_PATH=$(printf '%s' "$ABS_TARGET" | awk -F/ '{
     n = NF
     if (n >= 3) print $(n-2)"/"$(n-1)"/"$n

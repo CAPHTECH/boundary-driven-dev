@@ -1,26 +1,26 @@
 # boundary-driven-dev
 
-> **Persistent Boundaries, Disposable Implementations**（永続する境界、使い捨ての実装）
+> **Persistent Boundaries, Disposable Implementations**
 
-AIエージェントが曖昧な要件を勝手に補間して実装してしまう問題（全知モード）を防ぎ、**永続する境界（型・Port・契約テスト）**と**いつでも空（Hole）に戻してゼロから再生成できる実装**を分離する Agent Skill です。
+An Agent Skill that prevents AI agents from silently filling in ambiguous requirements ("omniscient mode") by separating **persistent boundaries** (types, Ports, conformance tests) from **disposable implementations** that can be reset to an empty Hole stub and regenerated from scratch at any time.
 
 ## Core Pillars
 
-1. **Ambiguity-First Spec** — 要件に書かれていない仕様・境界条件・エラー挙動を `[Q1]`, `[Q2]`... として先に列挙し、推測を禁止する。
-2. **Hole Stubbing & Regeneration** — 実装は空スタブ（Hole）から始め、必要ならツギハギ修正せず `reset_impl.sh` で空にしてゼロから再生成する。
-3. **Conformance & Graph Gates** — 契約テストと任意の構造解析（[`codegraphen`](https://github.com/CAPHTECH/codegraphen)）で、境界未改変・0テスト通過禁止・循環依存・副作用リークを機械検証する。
-4. **`SPEC_GAP` Escape Hatch** — 契約同士の矛盾や仕様不足を見つけたら実装側で握りつぶさず、即停止して Phase A（境界設計）へ差し戻す。
+1. **Ambiguity-First Spec** — List unspecified behavior, edge cases, and error handling upfront as `[Q1]`, `[Q2]`, ... and forbid guessing.
+2. **Hole Stubbing & Regeneration** — Start implementations as empty stubs (Hole), and reset them with `reset_impl.sh` to regenerate from scratch instead of making patchwork edits.
+3. **Conformance & Graph Gates** — Mechanically verify unmodified boundaries, non-zero executed tests, zero dependency cycles, and no side-effect leaks using conformance tests and optional structural analysis ([`codegraphen`](https://github.com/CAPHTECH/codegraphen)).
+4. **`SPEC_GAP` Escape Hatch** — When contracts contradict each other or requirements are missing, stop immediately instead of hiding it in the implementation and hand back to Phase A (boundary design).
 
 ---
 
-## Workflow（Phase A / Phase B の厳格な分離）
+## Workflow (Strict Phase A / Phase B Separation)
 
-| モード | 目的 | 編集できる範囲 |
+| Mode | Goal | Editable Scope |
 | --- | --- | --- |
-| **Phase A（Architect）** | 未確認事項 `[Q1]..` の洗い出し、境界定義、Port 隔離、契約テスト作成 | `*-spec/`（初回のみ `*-impl` の空スタブと永続テストランナー） |
-| **Phase B（Implementer）** | 確定した `spec` に対するゼロからの実装・再生成（**別セッション / 別 subagent 推奨**） | `*-impl/src/`（または `*.impl.ts`）のみ。`spec` と契約テストは読み取り専用 |
+| **Phase A (Architect)** | Surface open questions `[Q1]..`, define boundaries, isolate Ports, write conformance tests | `*-spec/` (initial setup only: empty `*-impl` stub and persistent test runner) |
+| **Phase B (Implementer)** | Implement or regenerate from scratch against finalized `spec` (**separate session / subagent recommended**) | `*-impl/src/` (or `*.impl.ts`) only; `spec` and conformance tests are read-only |
 
-Phase A の `[Q1]..` をすべて解消したら `git commit` でベースラインを固定し、Phase B を開始します。
+Once all `[Q1]..` from Phase A are resolved, lock the baseline with `git commit` and start Phase B.
 
 ---
 
@@ -31,28 +31,33 @@ Phase A の `[Q1]..` をすべて解消したら `git commit` でベースライ
 npx skills add CAPHTECH/boundary-driven-dev
 ```
 
-### Antigravity（グローバル / ワークスペース）
+### Antigravity (Global / Workspace)
 ```bash
-# グローバル
-git clone https://github.com/CAPHTECH/boundary-driven-dev.git ~/.gemini/skills/boundary-driven-dev
+# Global
+git clone https://github.com/CAPHTECH/boundary-driven-dev.git ~/.gemini/config/skills/boundary-driven-dev
 
-# ワークスペース単位
+# Workspace-scoped
 git clone https://github.com/CAPHTECH/boundary-driven-dev.git .agents/skills/boundary-driven-dev
 ```
 
-### Claude Code / Codex
+### Claude Code
 ```bash
 git clone https://github.com/CAPHTECH/boundary-driven-dev.git ~/.claude/skills/boundary-driven-dev
 ```
 
+### Codex
+```bash
+git clone https://github.com/CAPHTECH/boundary-driven-dev.git ~/.codex/skills/boundary-driven-dev
+```
+
 ---
 
-## Quickstart（検証・リセットスクリプト）
+## Quickstart (Verification & Reset Scripts)
 
-スクリプトは **対象プロジェクトルートをカレントディレクトリにして**、スキルディレクトリ配下から呼び出します。
+Run the scripts **from the target project root**, invoking them from the installed skill directory.
 
 ```bash
-# Rust（境界保全 + clippy + テスト0件ガード + 任意の codegraphen ゲート）
+# Rust (boundary integrity + clippy + 0-test guard + optional codegraphen gate)
 cd <project-root>
 <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
 
@@ -60,25 +65,25 @@ cd <project-root>
 cd <project-root>
 <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
 
-# 実装ファイルを再生成用の空スタブ（Hole）に戻す（spec / conformance / tests は保護）
+# Reset an implementation file to an empty Hole stub for regeneration (protects spec / conformance / tests)
 <skill-dir>/scripts/reset_impl.sh crates/coupon-impl/src/lib.rs
 ```
 
-### 環境変数（`verify_boundary.sh`）
-- `SKIP_CODEGRAPH=1`: `codegraphen` 構造ゲート（Step `[4/4]`）を明示スキップ（未インストール時は自動スキップ）
-- `CODEGRAPH_FORBID="from=>target;..."`: `codegraphen verify --include-possible --json` で禁止呼び出しパスを検査
+### Environment Variables (`verify_boundary.sh`)
+- `SKIP_CODEGRAPH=1`: Explicitly skip the `codegraphen` structural gate (Step `[4/4]`); auto-skipped when `codegraphen` is not installed.
+- `CODEGRAPH_FORBID="from=>target;..."`: Check forbidden call paths with `codegraphen verify --include-possible --json`.
 
 ---
 
 ## Optional: `codegraphen` Integration
 
-[`codegraphen`](https://github.com/CAPHTECH/codegraphen)（v0.15.0+）と併用すると、契約テストだけでは検知できない構造違反・副作用リークまで検査できます：
+Pairing this skill with [`codegraphen`](https://github.com/CAPHTECH/codegraphen) (v0.15.0+) catches structural violations and side-effect leaks that conformance tests alone cannot detect:
 
-- **Phase A（既存改修）**: `codegraph_cut` で最小切断点（Port を切る位置）を特定し、`codegraph_impact` で影響範囲を見積もる
-- **Phase B（ゲート）**: 循環依存・レイヤ違反・禁止到達パス（`CODEGRAPH_FORBID`）を `verify_boundary.sh` の Step `[4/4]` で自動検証
-- **副作用リーク検査**: `codegraph_callees(include_unresolved: true)` でテストをすり抜ける `SystemTime::now` / `env::var` 等の直呼びを検出
+- **Phase A (Brownfield)**: Use `codegraph_cut` to locate the minimal cut point for introducing a Port, and `codegraph_impact` to estimate blast radius.
+- **Phase B (Gate)**: Step `[4/4]` of `verify_boundary.sh` automatically checks dependency cycles, layer violations, and forbidden call paths (`CODEGRAPH_FORBID`).
+- **Side-Effect Leak Check**: Use `codegraph_callees(include_unresolved: true)` to catch direct calls such as `SystemTime::now` or `env::var` that slip past tests.
 
-詳細は [references/codegraphen-integration.md](./references/codegraphen-integration.md) を参照してください。
+See [references/codegraphen-integration.md](./references/codegraphen-integration.md) for details.
 
 ---
 
@@ -87,19 +92,19 @@ cd <project-root>
 ```bash
 ./tests/test_scripts.sh
 ```
-一時ディレクトリ上で Rust / TypeScript の境界改変・0テスト通過・`reset_impl.sh` 保護・（`codegraphen` 導入時は）`CODEGRAPH_FORBID` を検証します。
+Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guards, and (when `codegraphen` is installed) `CODEGRAPH_FORBID` inside an isolated temporary directory.
 
 ---
 
 ## Directory Layout
 
-| パス | 役割 |
+| Path | Purpose |
 | --- | --- |
-| [SKILL.md](./SKILL.md) | スキル本体（Mode Routing・Phase A/B ルール・ワークフロー） |
-| [references/rust-conformance.md](./references/rust-conformance.md) | Rust ワークスペース構成・永続 `tests/conformance.rs` パターン |
-| [references/ts-conformance.md](./references/ts-conformance.md) | TypeScript / Vitest 構成パターン |
-| [references/codegraphen-integration.md](./references/codegraphen-integration.md) | `codegraphen` 連携レシピと既知の注意点 |
-| [scripts/verify_boundary.sh](./scripts/verify_boundary.sh) | Phase B 検証ゲート（境界未改変・Lint・テスト・`codegraphen`） |
-| [scripts/reset_impl.sh](./scripts/reset_impl.sh) | 安全装置付き `impl` リセットスクリプト |
-| [tests/test_scripts.sh](./tests/test_scripts.sh) | スクリプト自己回帰テストスイート（Rust / TS / `codegraphen`） |
+| [SKILL.md](./SKILL.md) | Core skill definition (Mode Routing, Phase A/B rules, workflow) |
+| [references/rust-conformance.md](./references/rust-conformance.md) | Rust workspace layout and persistent `tests/conformance.rs` pattern |
+| [references/ts-conformance.md](./references/ts-conformance.md) | TypeScript / Vitest layout pattern |
+| [references/codegraphen-integration.md](./references/codegraphen-integration.md) | `codegraphen` integration recipes and known caveats |
+| [scripts/verify_boundary.sh](./scripts/verify_boundary.sh) | Phase B verification gate (boundary integrity, lint, tests, `codegraphen`) |
+| [scripts/reset_impl.sh](./scripts/reset_impl.sh) | Guarded `impl` reset script |
+| [tests/test_scripts.sh](./tests/test_scripts.sh) | Script regression self-test suite (Rust / TS / `codegraphen`) |
 | [LICENSE](./LICENSE) | MIT License |
