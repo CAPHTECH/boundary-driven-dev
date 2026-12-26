@@ -42,8 +42,8 @@ Execute **exactly one** mode below per session/turn. **Never mix Phase A and Pha
 | Mode | Triggers | Editable Scope | Read These References |
 | --- | --- | --- | --- |
 | **Phase 0 (Spike)** | Boundary cannot be known without running code AND wrong boundary is costly to reverse | Disposable `spike/<topic>` branch/worktree only | [spike-to-boundary.md](./references/spike-to-boundary.md) |
-| **Phase A (Architect)** | New feature design, brownfield boundary extraction, spec changes, resolving `SPEC_GAP` / `TEST_GAP` | `*-spec` (or `spec.*` / `conformance.*`), `bodd.toml`, and initial empty `*-impl` stub + persistent runner | [rust-conformance.md](./references/rust-conformance.md), [ts-conformance.md](./references/ts-conformance.md), [python-conformance.md](./references/python-conformance.md), [go-conformance.md](./references/go-conformance.md), [verification-ladder.md](./references/verification-ladder.md), [codegraphen-integration.md](./references/codegraphen-integration.md), [bodd.toml.example](./assets/bodd.toml.example) |
-| **Phase B (Implementer)** | Implementing, regenerating, or swapping algorithms in `impl` against frozen `spec` (**fresh session / subagent recommended**) | `*-impl/src/` (or `*.impl.ts`) only; `spec`, tests, and `bodd.toml` are strictly read-only | [verify_boundary.sh](./scripts/verify_boundary.sh), [reset_impl.sh](./scripts/reset_impl.sh), [codegraphen-integration.md](./references/codegraphen-integration.md) |
+| **Phase A (Architect)** | New feature design, brownfield boundary extraction, spec changes, resolving `SPEC_GAP` / `TEST_GAP` | `*-spec` (or `spec.*` / `conformance.*`), `bodd.toml`, and initial empty `*-impl` stub + persistent runner | [rust-conformance.md](./references/rust-conformance.md), [ts-conformance.md](./references/ts-conformance.md), [python-conformance.md](./references/python-conformance.md), [go-conformance.md](./references/go-conformance.md), [verification-ladder.md](./references/verification-ladder.md), [codegraphen-integration.md](./references/codegraphen-integration.md), [xiryu-integration.md](./references/xiryu-integration.md), [bodd.toml.example](./assets/bodd.toml.example) |
+| **Phase B (Implementer)** | Implementing, regenerating, or swapping algorithms in `impl` against frozen `spec` (**fresh session / subagent recommended**) | `*-impl/src/` (or `*.impl.ts`) only; `spec`, tests, and `bodd.toml` are strictly read-only | [verify_boundary.sh](./scripts/verify_boundary.sh), [reset_impl.sh](./scripts/reset_impl.sh), [codegraphen-integration.md](./references/codegraphen-integration.md), [xiryu-integration.md](./references/xiryu-integration.md) |
 
 > **Specialist Skills**: When installed alongside this skill, you may delegate Phase A to `bodd-architect` (high-reasoning model) and Phase B to `bodd-implementer` (fast/lower-cost model in a fresh context).
 
@@ -138,3 +138,13 @@ When `codegraphen` is installed or connected via MCP, strengthen boundary design
 - **Phase A (Brownfield / Resolving `SPEC_GAP` / `TEST_GAP`)**: Use `codegraph_overview(signatures_only: true)` -> `codegraph_cut` to locate the minimal cut point, and `codegraph_impact(summary: true, tests_minimal: true)` to estimate the blast radius of boundary changes.
 - **Phase B (Verification Gate)**: Step `[4/4]` of `verify_boundary.sh` automatically runs `sync`, `cycles`, `audit` (`layer_order_violations == 0`), `diff-impact`, and `CODEGRAPH_FORBID` / `[gates] forbid` (`verify --include-possible`). Also run `codegraph_callees(include_unresolved: true)` to check for side-effect leaks.
 - **Pre-Reset (Regenerability Check)**: Run `codegraph_callers` / `codegraph_scenario(mode: "what-if")` to confirm no external code depends directly on `*-impl` internals.
+
+---
+
+## Formal Verification Integration (`xiryu`, Optional)
+
+For **stateful, concurrent, authorization, retry, or non-disposable ops/migration boundaries**, pair BoDD with `xiryu` (skip DSFL modeling for plain stateless transforms; details: [xiryu-integration.md](./references/xiryu-integration.md)):
+
+- **Phase A (Spec Verification & `[Q1]..`)**: Surface ambiguities with `xiryu ambiguity`, lock human answers with `xiryu judgment --baseline`, check safety/reachability with `xiryu check` / `capability`, and audit spec changes with `xiryu diff --allow`.
+- **Phase B & PR Gate**: Replay disposable implementations via `xiryu conformance`, inspect runtime/audit logs via `xiryu trace check`, or gate PRs with `xiryu contract check`.
+- **Non-Disposable Ops Layers**: Guard DB migrations and infra configs directly with `xiryu guard postgres|mysql|terraform|k8s|compose`. Always quote `[xiryu] Scope:` and `unmodeled:` verbatim.

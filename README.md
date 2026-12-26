@@ -136,6 +136,17 @@ See [skills/boundary-driven-dev/references/codegraphen-integration.md](./skills/
 
 ---
 
+## Optional: `xiryu` Formal Verification Integration
+
+For stateful workflows, permissions, retries, zero-downtime DB migrations, and infra configs, pair BoDD with [`xiryu`](https://github.com/CAPHTECH/xiryu):
+
+- **Phase A**: Surface ambiguities (`ambiguity`), lock human decisions (`judgment --baseline`), check safety & reachability (`check` / `capability`), and audit spec edits (`diff --allow`).
+- **Phase B & Ops**: Check implementation conformance (`conformance`), audit runtime logs (`trace check`), gate PRs (`contract check`), and guard non-disposable DB/infra layers (`guard postgres|mysql|terraform|k8s|compose`).
+
+See [skills/boundary-driven-dev/references/xiryu-integration.md](./skills/boundary-driven-dev/references/xiryu-integration.md) for recipes, exit-code mapping, and when *not* to use DSFL modeling.
+
+---
+
 ## Self-Test
 
 ```bash
@@ -160,6 +171,7 @@ Tests Rust and TypeScript boundary edits, 0-test rejection, `reset_impl.sh` guar
 | [skills/boundary-driven-dev/references/python-conformance.md](./skills/boundary-driven-dev/references/python-conformance.md) | Python / pytest / `Protocol` layout pattern |
 | [skills/boundary-driven-dev/references/go-conformance.md](./skills/boundary-driven-dev/references/go-conformance.md) | Go / `go test` / `interface` layout pattern |
 | [skills/boundary-driven-dev/references/codegraphen-integration.md](./skills/boundary-driven-dev/references/codegraphen-integration.md) | `codegraphen` integration recipes and known caveats |
+| [skills/boundary-driven-dev/references/xiryu-integration.md](./skills/boundary-driven-dev/references/xiryu-integration.md) | Optional `xiryu` formal verification & ops guard integration |
 | [skills/boundary-driven-dev/assets/bodd.toml.example](./skills/boundary-driven-dev/assets/bodd.toml.example) | Example declarative `bodd.toml` manifest |
 | [skills/boundary-driven-dev/scripts/verify_boundary.sh](./skills/boundary-driven-dev/scripts/verify_boundary.sh) | Phase B verification gate (manifest, boundary integrity, lint, tests, `codegraphen`) |
 | [skills/boundary-driven-dev/scripts/reset_impl.sh](./skills/boundary-driven-dev/scripts/reset_impl.sh) | Guarded `impl` reset script (built-in + `bodd.toml` guards) |

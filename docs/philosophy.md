@@ -77,6 +77,23 @@ In this architecture, the human role is no longer writing implementation code by
 
 ---
 
+## BoDD in AI-Driven Operations & Maintenance
+
+AI-driven development does not stop at merge—it links directly into AI-driven operations and maintenance. When an agent repeatedly patches production code in response to incidents, late-night workarounds sediment into the repository just as quickly as initial speculation does. BoDD turns operations and maintenance into the same boundary-governed closed loop:
+
+1. **From Patching Incidents to Strengthening Boundaries (Incident-to-Conformance)**
+   When a production failure or unexpected input surfaces, do not patch `impl` with an ad-hoc guard. Promote the missing invariant or minimal reproduction case into persistent `conformance` tests or types (Phase A), then reset and regenerate `impl` from scratch (Phase B). Every incident permanently strengthens the boundary instead of thickening the code.
+2. **Production Observability as Runtime `SPEC_GAP`**
+   Pre-merge gates verify consistency between `spec` and `impl`; only production telemetry (logs, metrics, traces, SLO violations) reveals divergence between `spec` and reality. Ports also double as clean seams for observability, circuit breakers, and feature flags without polluting domain logic.
+3. **Authority Boundary for Autonomous Remediation**
+   The biggest hazard of autonomous remediation is *operational reward hacking*—silencing an alert by weakening a permission check or integrity constraint. Putting `verify_boundary.sh` (`bodd.toml`) in front of auto-remediation PRs lets operational agents fix implementation bugs or tune performance autonomously while mechanically blocking any unapproved touch to business rules, permissions, or data contracts (`[BOUNDARY_VIOLATION]` -> escalate to Phase A human approval).
+4. **Low-Friction Maintenance & Modernization**
+   Because external dependencies sit behind Ports, CVE fixes, breaking library upgrades, and API migrations only require regenerating the affected adapter `impl`. Periodic *Chaos Regeneration* (resetting and regenerating from scratch on a disposable branch) continuously modernizes volatile code across model/runtime upgrades and detects undocumented coupling early.
+5. **What Cannot Be Disposable**
+   Stateless implementation code and adapters can be discarded and regenerated; **production data, schema migrations, irreversible external side effects (billing, sent notifications), infrastructure configuration, and rollback/forward-fix runbooks cannot.** Keep those governed as durable contracts with staged rollouts, post-deployment observation, and dedicated recovery verification.
+
+---
+
 ## When NOT to Use BoDD & Scope of Guarantees
 
 BoDD is a guardrail for ambiguity, external I/O, and long-term AI maintenance—not a tax to pay on every edit. Skip BoDD for small, low-risk, well-specified fixes, exploratory UI prototypes, or throwaway one-off scripts where boundary scaffolding costs more than incremental editing.
