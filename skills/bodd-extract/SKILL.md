@@ -62,7 +62,7 @@ Choose **one** cohesive slice with:
 - Manageable blast radius.
 - High change frequency, defect cost, or AI-maintenance risk.
 
-Record out-of-scope modules explicitly and leave them untouched. If an opaque external API or undocumented legacy protocol makes the seam impossible to determine on paper and expensive to reverse, run a timeboxed throwaway **Phase 0 Spike** on a `spike/<topic>` branch first.
+Record out-of-scope modules explicitly and leave them untouched. If an opaque external API or undocumented legacy protocol makes the seam impossible to determine on paper and expensive to reverse, run a timeboxed throwaway **Phase 0 Spike** on a `spike/<topic>` branch first. If extracting the slice also changes an irreversible DB schema, public API, or persisted event contract, run **`bodd-design-debt`** before freezing the new boundary.
 
 ### 4. Capture Current Behavior with Characterization Tests
 Before changing structure, write deterministic tests exercising the chosen slice's current inputs, outputs, error paths, edge cases, and side-effect call counts:

@@ -22,6 +22,7 @@ For the full rationale and design philosophy behind these pillars, see [docs/phi
 | Mode | Goal | Editable Scope |
 | --- | --- | --- |
 | **Phase 0 (Spike, Optional)** | Answer hard-to-reverse runtime unknowns with a timeboxed, throwaway experiment | Disposable `spike/<topic>` branch/worktree only (never merged) |
+| **Pre-Phase A / Boundary Review (`bodd-design-debt`, Optional)** | Stress-test irreversible DB/API/state/event/service boundaries against future changes & information loss (`xiryu` + HigherGraphen MCP) | Temporary exploratory models/reviews only (hands off `Commit Now / Preserve Facts / Defer / [Q1]..` to Phase A) |
 | **Phase A (Architect)** | Surface open questions `[Q1]..`, define boundaries, isolate Ports, write conformance tests & optional `bodd.toml` | `*-spec/` (plus `bodd.toml` and initial empty `*-impl` stub / persistent runner) |
 | **Phase B (Implementer)** | Implement or regenerate from scratch against frozen `spec` (**separate fresh session / subagent recommended**) | `*-impl/src/` (or `*.impl.ts`) only; `spec`, tests, and `bodd.toml` are read-only |
 | **Phase C (Wiring, Optional)** | Connect a verified Phase B slice into a non-disposable host shell (controller/router/UI lifecycle) | Thin host adapter/wiring + integration/E2E tests only (no `impl` business-rule patches or `spec` edits) |
@@ -32,11 +33,12 @@ Once all `[Q1]..` from Phase A are resolved, lock the baseline with `git commit`
 
 ## Skills Included
 
-This repository ships five composable skills under `./skills/`:
+This repository ships six composable skills under `./skills/`:
 
 | Skill | Purpose | Recommended Model |
 | --- | --- | --- |
-| [`boundary-driven-dev`](./skills/boundary-driven-dev/SKILL.md) | Full BoDD workflow (Phase 0 / A / B routing, references, scripts, hooks, `bodd.toml.example`) | Any |
+| [`boundary-driven-dev`](./skills/boundary-driven-dev/SKILL.md) | Full BoDD workflow (Phase 0 / A / B / C routing, references, scripts, hooks, `bodd.toml.example`) | Any |
+| [`bodd-design-debt`](./skills/bodd-design-debt/SKILL.md) | Pre-Phase A & boundary-evolution design-debt review (future scenarios, info-loss & regret/VoI via `xiryu` + HigherGraphen MCP) | High-reasoning model |
 | [`bodd-architect`](./skills/bodd-architect/SKILL.md) | Standalone Phase A specialist (greenfield boundary design, Oracle discipline, `[Q1]..`, `bodd.toml`) | High-reasoning model |
 | [`bodd-extract`](./skills/bodd-extract/SKILL.md) | Standalone brownfield extraction specialist (slice isolation, characterization tests, Ports, `bodd.toml`) | High-reasoning model |
 | [`bodd-incident`](./skills/bodd-incident/SKILL.md) | Standalone incident-to-conformance ops specialist (triage, repro promotion, authority guard, reset & regen) | Any / high-reasoning for triage |
@@ -52,6 +54,7 @@ This repository ships five composable skills under `./skills/`:
 npx skills add CAPHTECH/boundary-driven-dev
 
 # Or install an individual skill
+npx skills add CAPHTECH/boundary-driven-dev --skill bodd-design-debt
 npx skills add CAPHTECH/boundary-driven-dev --skill bodd-architect
 npx skills add CAPHTECH/boundary-driven-dev --skill bodd-extract
 npx skills add CAPHTECH/boundary-driven-dev --skill bodd-incident
@@ -68,6 +71,7 @@ cd boundary-driven-dev
 
 # Antigravity (Global)
 ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.gemini/config/skills/boundary-driven-dev
+ln -sfn "$(pwd)/skills/bodd-design-debt" ~/.gemini/config/skills/bodd-design-debt
 ln -sfn "$(pwd)/skills/bodd-architect" ~/.gemini/config/skills/bodd-architect
 ln -sfn "$(pwd)/skills/bodd-extract" ~/.gemini/config/skills/bodd-extract
 ln -sfn "$(pwd)/skills/bodd-incident" ~/.gemini/config/skills/bodd-incident
@@ -78,6 +82,7 @@ ln -sfn "$(pwd)/skills/boundary-driven-dev" <project-root>/.agents/skills/bounda
 
 # Agent Skills (~/.agents/skills)
 ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.agents/skills/boundary-driven-dev
+ln -sfn "$(pwd)/skills/bodd-design-debt" ~/.agents/skills/bodd-design-debt
 ln -sfn "$(pwd)/skills/bodd-architect" ~/.agents/skills/bodd-architect
 ln -sfn "$(pwd)/skills/bodd-extract" ~/.agents/skills/bodd-extract
 ln -sfn "$(pwd)/skills/bodd-incident" ~/.agents/skills/bodd-incident
@@ -85,6 +90,7 @@ ln -sfn "$(pwd)/skills/bodd-implementer" ~/.agents/skills/bodd-implementer
 
 # Claude Code
 ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.claude/skills/boundary-driven-dev
+ln -sfn "$(pwd)/skills/bodd-design-debt" ~/.claude/skills/bodd-design-debt
 ln -sfn "$(pwd)/skills/bodd-architect" ~/.claude/skills/bodd-architect
 ln -sfn "$(pwd)/skills/bodd-extract" ~/.claude/skills/bodd-extract
 ln -sfn "$(pwd)/skills/bodd-incident" ~/.claude/skills/bodd-incident
@@ -92,6 +98,7 @@ ln -sfn "$(pwd)/skills/bodd-implementer" ~/.claude/skills/bodd-implementer
 
 # Codex
 ln -sfn "$(pwd)/skills/boundary-driven-dev" ~/.codex/skills/boundary-driven-dev
+ln -sfn "$(pwd)/skills/bodd-design-debt" ~/.codex/skills/bodd-design-debt
 ln -sfn "$(pwd)/skills/bodd-architect" ~/.codex/skills/bodd-architect
 ln -sfn "$(pwd)/skills/bodd-extract" ~/.codex/skills/bodd-extract
 ln -sfn "$(pwd)/skills/bodd-incident" ~/.codex/skills/bodd-incident
@@ -199,7 +206,8 @@ Tests Rust, TypeScript, Python, Go, and Swift boundary edits, 0-test rejection, 
 
 | Path | Purpose |
 | --- | --- |
-| [skills/boundary-driven-dev/SKILL.md](./skills/boundary-driven-dev/SKILL.md) | Core skill definition (Phase 0/A/B routing, rules, escape hatches, workflow) |
+| [skills/boundary-driven-dev/SKILL.md](./skills/boundary-driven-dev/SKILL.md) | Core skill definition (Phase 0/A/B/C routing, rules, escape hatches, workflow) |
+| [skills/bodd-design-debt/SKILL.md](./skills/bodd-design-debt/SKILL.md) | Standalone Pre-Phase A design-debt review specialist skill (`xiryu` + HigherGraphen MCP) |
 | [skills/bodd-architect/SKILL.md](./skills/bodd-architect/SKILL.md) | Standalone Phase A specialist skill (greenfield boundary design, Oracle discipline) |
 | [skills/bodd-extract/SKILL.md](./skills/bodd-extract/SKILL.md) | Standalone brownfield extraction specialist skill (one slice, characterization tests, Ports) |
 | [skills/bodd-incident/SKILL.md](./skills/bodd-incident/SKILL.md) | Standalone incident-to-conformance specialist skill (triage, repro promotion, authority guard) |
