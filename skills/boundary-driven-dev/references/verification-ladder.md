@@ -34,6 +34,7 @@ Not every boundary needs maximum rigor. Dial verification strength up or down ba
 ## Level 4 — Stateful / Protocol Conformance & Formal Pre-Verification
 - Use **deterministic, fault-injecting Fake Ports** (controllable clocks, injectable timeouts/errors, recorded call traces) to test retry behavior, idempotency, ordering, and rollback semantics.
 - For high-risk state machines, approval workflows, concurrency, or authorization boundaries, formally verify the **Phase A spec** before starting Phase B (for example, using [`xiryu`](./xiryu-integration.md), `fsl`, or TLA+).
+- Before freezing irreversible DB, API, event, or service boundaries, optionally stress-test candidate designs against plausible future changes and information loss using [`bodd-design-debt`](../../bodd-design-debt/SKILL.md) (`xiryu` + HigherGraphen MCP).
 
 > **Scope of Guarantees**: Passing Levels 1–4 proves **internal consistency of the spec** and **conformance of the implementation to that spec**. It does **not** prove that the spec matches the user's true business intent or covers unstated requirements.
 

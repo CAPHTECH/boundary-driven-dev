@@ -41,6 +41,11 @@ If the boundary **cannot** be determined on paper (unfamiliar API, unknown data 
 - Carry forward only `handoff.md` and spec-aligned behavioral tests onto a clean branch cut from the base commit.
 - Never pass Spike code into Phase A or Phase B.
 
+## Pre-Freeze Design Debt Check (`bodd-design-debt`)
+When designing a **hard-to-reverse persistent boundary** (DB uniqueness/foreign-key constraints, persisted event payloads, public APIs, state machines, or service seams) where future requirement changes or overwrites could cause irreversible information loss:
+- Run `bodd-design-debt` (HigherGraphen MCP + `xiryu`) **before** freezing Phase A with `git commit`.
+- Consume its 4-part handoff directly: freeze **`Commit Now`** as `spec`, encode **`Preserve Facts`** in types/keys/event fields/observations, keep **`Defer`** out-of-scope with documented Port seams, and track unresolved items as **`[Q1]..`**.
+
 ## Brownfield & `codegraphen` (When Available)
 Before reading full legacy implementations:
 1. `codegraph_overview(level: "symbols", signatures_only: true, budget: 25)` — map structure at low token cost.

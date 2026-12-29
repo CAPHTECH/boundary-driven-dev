@@ -15,6 +15,7 @@ A guide for pairing **Boundary-Driven Development (BoDD)** with [`xiryu`](https:
 - Guarding **non-disposable persistence & ops layers**: PostgreSQL / MySQL zero-downtime migrations (`guard postgres|mysql`, `sql_migration`) and Terraform / K8s / Docker Compose (`guard terraform|k8s|compose`).
 - Mechanically surfacing **Phase A `[Q1]..` ambiguities** (`ambiguity`), pinning **human decisions** against silent deletion/relaxation (`judgment --baseline`), auditing **spec updates** (`diff --allow`), checking **positive reachability** (`capability`), or gating PRs (`contract check`).
 - Checking **language-agnostic implementation conformance** (`conformance`) and **production / agent audit logs** (`trace check --domain`).
+- Stress-testing **candidate persistent boundaries before Phase A freeze** against future change scenarios and irreversible information loss via [`bodd-design-debt`](../../bodd-design-debt/SKILL.md) (pairs `xiryu` with HigherGraphen MCP: `hg_slicing`, `hg_optimization`, `hg_sat`, `hg_fca`, `hg_order`, `hg_voi`).
 
 ### Do NOT use DSFL modeling for:
 - Plain calculations, conversions, stateless transforms, or single-function pure logic.
@@ -39,6 +40,7 @@ Verify the boundary *before* freezing it with `git commit` and delegating Phase 
 
 - Treat `ambiguity` (`DIVERGENT`, exit `1`) strictly as **decision material for humans**, never automatically as a defect—do not silently constrain intentional nondeterminism.
 - `judgment` treats `undecided` entries as **unapproved** (exit `3`, `UNDECIDED`).
+- When comparing multiple candidate DB, API, state, event, or service boundary designs (adopt now vs. stage vs. defer), run [`bodd-design-debt`](../../bodd-design-debt/SKILL.md) first and feed its `Commit Now / Preserve Facts / Defer / [Q1]..` handoff into Phase A.
 
 ### Phase B (Disposable Implementation Conformance & PR Gate)
 Verify the freshly regenerated `impl` against the frozen model (wireable into CI or `bodd.toml` `[commands]`):

@@ -98,7 +98,7 @@ AI-driven development does not stop at merge—it links directly into AI-driven 
 
 BoDD is a guardrail for ambiguity, external I/O, and long-term AI maintenance—not a tax to pay on every edit. Skip BoDD for small, low-risk, well-specified fixes, exploratory UI prototypes, or throwaway one-off scripts where boundary scaffolding costs more than incremental editing.
 
-When a boundary cannot be designed up front without runtime evidence *and* getting it wrong is costly to reverse, insert a timeboxed, throwaway **Phase 0 Spike** before Phase A—keeping only verified learnings (`handoff.md`) and spec-aligned behavioral tests, never the Spike code itself.
+When a boundary cannot be designed up front without runtime evidence *and* getting it wrong is costly to reverse, insert a timeboxed, throwaway **Phase 0 Spike** before Phase A—keeping only verified learnings (`handoff.md`) and spec-aligned behavioral tests, never the Spike code itself. When the risk is instead **long-term design debt in an irreversible persistent boundary** (database constraints, persisted events, public APIs, service seams), run **`bodd-design-debt`** (`xiryu` + HigherGraphen MCP) before freezing Phase A to decide what to commit now, which facts to preserve against irreversible loss, and what to defer.
 
 Passing BoDD's types, conformance tests, and graph gates proves **internal consistency of the specification and conformance of the implementation to that specification**. It does **not** prove that the specification captures the user's true business intent. BoDD therefore sits cleanly *under* higher-level adaptive delivery workflows that handle problem discovery, issue framing, integration, rollout, and post-adoption evaluation.
 
