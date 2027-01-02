@@ -12,6 +12,7 @@ spec_paths = [
 
 [volatile]
 # Disposable implementation locations regenerated from scratch in Phase B.
+# verify_boundary.sh rejects changes to any other file under the project root (see allow_paths below).
 impl_paths = [
   "crates/*-impl/src/",
 ]
@@ -19,11 +20,15 @@ impl_paths = [
 [commands]
 # Optional overrides for Step [2/4] (lint) and Step [3/4] (test).
 # Required ("test") when lang = "custom"; works for any language (Java, Kotlin, C#, Ruby, non-SwiftPM Swift, etc.).
+# Use check-only commands: the gate fails if they modify or create files that are not git-ignored.
 # lint = "golangci-lint run"
 # test = "swift test"
 
 [gates]
+# Files outside impl_paths that may also change (lockfiles, Phase C host wiring). Not touched by reset_impl.sh.
+# allow_paths = ["Cargo.lock"]
 # Optional codegraphen forbidden call paths ("from_sym=>target_sym").
+# When rules are declared, verify_boundary.sh fails if codegraphen is skipped or missing.
 forbid = [
   # "sym:crates/coupon-impl/src/lib.rs:function:build_apply_plan=>sym:crates/coupon-spec/src/lib.rs:method:CouponRepository::increment_usage",
 ]

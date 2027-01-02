@@ -113,8 +113,9 @@ Run the scripts **from the target project root**, invoking them from the install
 
 ```bash
 # With bodd.toml at the project root (zero-arg; copy from assets/bodd.toml.example)
+# --base: the approved Phase A commit. Without it, only uncommitted boundary edits are detected.
 cd <project-root>
-<skill-dir>/scripts/verify_boundary.sh
+<skill-dir>/scripts/verify_boundary.sh --base <phase-a-commit>
 
 # Or point to a manifest explicitly
 <skill-dir>/scripts/verify_boundary.sh --manifest path/to/bodd.toml
@@ -145,11 +146,24 @@ cd <project-root>
 ```
 
 ### Environment Variables (`verify_boundary.sh` & `pre_tool_guard.sh`)
+- `BODD_BASE=<commit>`: Approved Phase A commit to compare against (same as `--base`).
 - `SKIP_CODEGRAPH=1|0`: Explicitly skip (`1`) or force (`0`) Step `[4/4]` (overrides `[gates] skip_codegraph` in `bodd.toml`; auto-skipped when `codegraphen` is not installed).
 - `CODEGRAPH_SCOPE=repo|slice`: Scope Step `[4/4]` cycles/audit to the entire repo (default) or to the slice (`[gates] scope_paths`, or `[boundary] spec_paths` + `[volatile] impl_paths`). Overrides `[gates] codegraph_scope` in `bodd.toml`.
 - `CODEGRAPH_SCOPE_MODE=intersecting|closed`: Match mode when `CODEGRAPH_SCOPE=slice` and `codegraphen` supports `--scope-mode` (`v0.17.0+`; default `intersecting`). Overrides `[gates] codegraph_scope_mode` in `bodd.toml`.
 - `CODEGRAPH_FORBID="from=>target;..."`: Check forbidden call paths with `codegraphen verify --include-possible --json` (merged with `[gates] forbid` in `bodd.toml`).
+- `ALLOW_UNCHECKED_FORBID=1`: Accept a run that cannot check declared forbid rules because `codegraphen` is skipped or missing. Without it, such a run fails.
 - `BODD_PHASE=A` / `BODD_GUARD_OFF=1`: Bypass `pre_tool_guard.sh` enforcement (defaults to Phase B enforcement).
+
+### What a `PASS` Covers
+With `bodd.toml`, the gate also rejects edits to the manifest itself and, when `[volatile] impl_paths` is declared, any other changed file under the project root (exceptions: `[gates] allow_paths` and git-ignored files). It fails if files change while it runs, so use check-only lint commands and commit lockfiles. The last line records the verified state:
+
+```text
+==> VERIFIED: tree=<git tree> head=<commit> base=<commit|none> boundary=base|uncommitted-only|skipped scope=checked|skipped forbid=checked|unchecked|none
+```
+
+Treat a local `PASS` as development feedback: local git configuration, ignored files, and uncommitted state can still influence it. Make the final decision from a run on a fresh checkout of the commit being accepted (for example in CI), with `--base` set by the reviewer or CI rather than by the Phase B session, and with a copy of the scripts that Phase B cannot edit.
+
+When accepting the work, check that `base=` is the approved commit and that `git rev-parse <commit>^{tree}` equals `tree=`. Re-run the gate after merging if the merged tree differs.
 
 ---
 
