@@ -241,23 +241,14 @@ match_glob() {
   return 1
 }
 
-# Convert a manifest/CLI path or glob into git pathspecs (one per line).
-# $2 = "exclude" emits exclusion pathspecs instead.
-to_pathspecs() {
-  local arg="$1" ex=""
-  [ "${2:-}" = "exclude" ] && ex="exclude,"
+# True for git exclusion pathspecs: ":(exclude)x", ":(top,exclude)x", ":!x", ":^x", ":/!x".
+is_exclusion_pathspec() {
+  local arg="$1" magic short_re='^:/*[!^]'
   if [[ "$arg" == :\(* ]]; then
-    printf '%s\n' ":(${ex}${arg#:\(}"
-  elif [[ "$arg" == *[\*\?\[]* ]]; then
-    if [[ "$arg" == */ ]]; then
-      printf '%s\n' ":(${ex}glob)${arg}**"
-    else
-      printf '%s\n' ":(${ex}glob)${arg}" ":(${ex}glob)${arg}/**"
-    fi
-  elif [ -n "$ex" ]; then
-    printf '%s\n' ":(exclude)${arg}"
+    magic="${arg%%)*}"
+    [[ "$magic" == *exclude* ]]
   else
-    printf '%s\n' "$arg"
+    [[ "$arg" =~ $short_re ]]
   fi
 }
 
@@ -279,30 +270,55 @@ snap_git() {
 }
 
 # Print the git tree id of the whole working tree (tracked + untracked, minus ignored files).
-# Starts from HEAD rather than the user's index so assume-unchanged flags cannot hide edits.
+# Starts from HEAD and looks at the disk, so index flags such as assume-unchanged cannot hide edits or
+# deletions. Only files left out by an enabled sparse checkout are treated as unchanged.
 take_snapshot() (
   cd "$GIT_TOP" || exit 1
   rm -f "${SNAP_DIR}/index"
   snap_git read-tree HEAD || exit 1
-  git diff --no-ext-diff --no-renames --name-only --diff-filter=D -z HEAD > "${SNAP_DIR}/deleted" || exit 1
-  git ls-tree -r -z --name-only HEAD > "${SNAP_DIR}/candidates" || exit 1
-  git ls-files -z --cached --others -x .codegraphen --exclude-standard >> "${SNAP_DIR}/candidates" || exit 1
+  git ls-tree -r -z HEAD > "${SNAP_DIR}/head" || exit 1
+  git ls-files -z --cached --others -x .codegraphen --exclude-standard > "${SNAP_DIR}/candidates" || exit 1
+  : > "${SNAP_DIR}/present"
+  : > "${SNAP_DIR}/deleted"
+  : > "${SNAP_DIR}/sparse"
+  while IFS= read -r -d '' ENTRY; do
+    ENTRY_PATH="${ENTRY#*$'\t'}"
+    if [ -f "$ENTRY_PATH" ] || [ -L "$ENTRY_PATH" ] || [ -e "$ENTRY_PATH/.git" ]; then
+      printf '%s\0' "$ENTRY_PATH" >&3
+    elif [[ "$ENTRY" != 160000\ * ]] || [ ! -d "$ENTRY_PATH" ]; then # keep uninitialized submodules
+      printf '%s\0' "$ENTRY_PATH" >&4
+    fi
+  done < "${SNAP_DIR}/head" 3>> "${SNAP_DIR}/present" 4>> "${SNAP_DIR}/deleted"
   while IFS= read -r -d '' ENTRY; do
     ENTRY="${ENTRY%/}"
     if [ -f "$ENTRY" ] || [ -L "$ENTRY" ] || [ -e "$ENTRY/.git" ]; then
       printf '%s\0' "$ENTRY"
     fi
-  done < "${SNAP_DIR}/candidates" > "${SNAP_DIR}/present"
+  done < "${SNAP_DIR}/candidates" >> "${SNAP_DIR}/present"
+  if [ "$(git config --bool core.sparseCheckout || true)" = "true" ]; then
+    git ls-files -t -s -z > "${SNAP_DIR}/candidates" || exit 1
+    while IFS= read -r -d '' ENTRY; do
+      ENTRY_PATH="${ENTRY#*$'\t'}"
+      if [[ "$ENTRY" == S\ * ]] && [ ! -e "$ENTRY_PATH" ] && [ ! -L "$ENTRY_PATH" ]; then
+        printf '%s\0' "${ENTRY#S }"
+      fi
+    done < "${SNAP_DIR}/candidates" > "${SNAP_DIR}/sparse"
+  fi
   snap_git update-index --force-remove -z --stdin < "${SNAP_DIR}/deleted" || exit 1
+  snap_git update-index -z --index-info < "${SNAP_DIR}/sparse" || exit 1
   snap_git update-index --add --replace -z --stdin < "${SNAP_DIR}/present" || exit 1
   snap_git write-tree
 )
 
-# List paths (relative to the current directory) that differ between two trees/commits.
+# List paths (relative to the repository root) that differ between two trees/commits.
 changed_paths() {
-  local from="$1" to="$2"
+  local from="$1" to="$2" z=""
   shift 2
-  snap_git -c core.quotepath=off diff --no-ext-diff --no-renames --ignore-submodules=none --name-only --relative "$from" "$to" -- "$@"
+  if [ "${1:-}" = "-z" ]; then
+    z="-z"
+    shift
+  fi
+  snap_git -c core.quotepath=off diff --no-ext-diff --no-renames --ignore-submodules=none --name-only ${z:+"$z"} "$from" "$to" -- "$@"
 }
 
 extract_cycle_paths() {
@@ -430,6 +446,12 @@ elif [ -f "bodd.toml" ]; then
   MANIFEST_PATH="bodd.toml"
 fi
 
+if [ -n "$MANIFEST_PATH" ] && [ -L "$MANIFEST_PATH" ]; then
+  echo "ERROR [ENV_ERROR]: Manifest is a symbolic link, so git cannot verify its contents: ${MANIFEST_PATH}" >&2
+  echo "       Pass the real file with --manifest, or commit a regular bodd.toml." >&2
+  exit 1
+fi
+
 LANG_MODE=""
 SPEC_ARGS=()
 
@@ -444,6 +466,12 @@ if [ -n "$MANIFEST_PATH" ]; then
     LANG_MODE=$(toml_scalar "$MANIFEST_PATH" "" "lang")
   fi
   LANG_MODE="${LANG_MODE:-rust}"
+  for arg in ${SPEC_ARGS[@]+"${SPEC_ARGS[@]}"}; do
+    if is_exclusion_pathspec "$arg"; then
+      echo "ERROR [ENV_ERROR]: Positional exclusions could hide manifest spec_paths and are not allowed: ${arg}" >&2
+      exit 1
+    fi
+  done
   while IFS= read -r SPEC_ITEM; do
     [ -n "$SPEC_ITEM" ] && SPEC_ARGS+=("$SPEC_ITEM")
   done < <(toml_array "$MANIFEST_PATH" "boundary" "spec_paths")
@@ -558,9 +586,18 @@ if [ "${#SPEC_ARGS[@]}" -gt 0 ]; then
   fi
 
   for arg in "${SPEC_ARGS[@]}"; do
-    while IFS= read -r SPEC_ITEM; do
-      PATHSPECS+=("$SPEC_ITEM")
-    done < <(to_pathspecs "$arg")
+    if [[ "$arg" == :\(* ]]; then
+      PATHSPECS+=("$arg")
+    elif [[ "$arg" == *[\*\?\[]* ]]; then
+      if [[ "$arg" == */ ]]; then
+        PATHSPECS+=(":(glob)${arg}**")
+      else
+        PATHSPECS+=(":(glob)${arg}")
+        PATHSPECS+=(":(glob)${arg}/**")
+      fi
+    else
+      PATHSPECS+=("$arg")
+    fi
   done
 
   TRACKED=$(git ls-files -- "${PATHSPECS[@]}")
@@ -677,13 +714,18 @@ if command -v git >/dev/null 2>&1 && git rev-parse --verify --quiet 'HEAD^{commi
   fi
 
   if [ "${#MANIFEST_IMPL_PATHS[@]}" -gt 0 ]; then
-    SCOPE_SPECS=(".")
-    for arg in "${MANIFEST_IMPL_PATHS[@]}" ${MANIFEST_ALLOW_PATHS[@]+"${MANIFEST_ALLOW_PATHS[@]}"}; do
-      while IFS= read -r SPEC_ITEM; do
-        SCOPE_SPECS+=("$SPEC_ITEM")
-      done < <(to_pathspecs "$arg" exclude)
-    done
-    CHANGED=$(changed_paths "$REF_ID" "$TREE_ID" "${SCOPE_SPECS[@]}")
+    # match_glob is shared with reset_impl.sh, so whatever --all resets is also accepted here.
+    PREFIX=$(git rev-parse --show-prefix)
+    CHANGED=""
+    changed_paths "$REF_ID" "$TREE_ID" -z . > "${SNAP_DIR}/scope"
+    while IFS= read -r -d '' CHANGED_ITEM; do
+      for arg in "${MANIFEST_IMPL_PATHS[@]}" ${MANIFEST_ALLOW_PATHS[@]+"${MANIFEST_ALLOW_PATHS[@]}"}; do
+        if match_glob "${CHANGED_ITEM#"$PREFIX"}" "${arg#:(glob)}"; then
+          continue 2
+        fi
+      done
+      CHANGED+="${CHANGED:+$'\n'}${CHANGED_ITEM}"
+    done < "${SNAP_DIR}/scope"
     if [ -n "$CHANGED" ]; then
       echo "ERROR [BOUNDARY_VIOLATION]: Files outside [volatile] impl_paths differ from ${REF_LABEL}:" >&2
       printf '%s\n' "$CHANGED" >&2
@@ -1122,8 +1164,10 @@ if [ -n "$TREE_ID" ]; then
         exit 1
       fi
     fi
-    echo "WARN: Files changed while the gate was running; this result covers only tree=${TREE_ID}:"
-    (cd "$GIT_TOP" && changed_paths "$TREE_ID" "$END_TREE_ID" | sed 's/^/    /')
+    echo "ERROR [VERIFICATION_FAILURE]: Files changed while the gate was running, so no single state was verified:" >&2
+    changed_paths "$TREE_ID" "$END_TREE_ID" >&2
+    echo "       Re-run the gate. If lint/test commands keep writing files, use check-only commands or git-ignore the output." >&2
+    exit 1
   fi
 fi
 

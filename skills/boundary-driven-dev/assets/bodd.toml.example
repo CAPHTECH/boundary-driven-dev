@@ -20,6 +20,7 @@ impl_paths = [
 [commands]
 # Optional overrides for Step [2/4] (lint) and Step [3/4] (test).
 # Required ("test") when lang = "custom"; works for any language (Java, Kotlin, C#, Ruby, non-SwiftPM Swift, etc.).
+# Use check-only commands: the gate fails if they modify or create files that are not git-ignored.
 # lint = "golangci-lint run"
 # test = "swift test"
 

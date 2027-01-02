@@ -155,7 +155,7 @@ cd <project-root>
 - `BODD_PHASE=A` / `BODD_GUARD_OFF=1`: Bypass `pre_tool_guard.sh` enforcement (defaults to Phase B enforcement).
 
 ### What a `PASS` Covers
-With `bodd.toml`, the gate also rejects edits to the manifest itself and, when `[volatile] impl_paths` is declared, any other changed file under the project root (exceptions: `[gates] allow_paths` and git-ignored files). The last line records the verified state:
+With `bodd.toml`, the gate also rejects edits to the manifest itself and, when `[volatile] impl_paths` is declared, any other changed file under the project root (exceptions: `[gates] allow_paths` and git-ignored files). It fails if files change while it runs, so use check-only lint commands and commit lockfiles. The last line records the verified state:
 
 ```text
 ==> VERIFIED: tree=<git tree> head=<commit> base=<commit|none> boundary=base|uncommitted-only|skipped scope=checked|skipped forbid=checked|unchecked|none

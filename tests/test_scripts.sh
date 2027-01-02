@@ -140,6 +140,8 @@ fn basic_case() {
 }
 EOF
 
+# The gate rejects runs that create files, so the lockfile must be part of the baseline.
+cargo generate-lockfile --offline --manifest-path "${RUST_WS}/Cargo.toml" >/dev/null 2>&1
 git_init_commit "$RUST_WS"
 
 # TypeScript fixture with offline fake npx shim
@@ -1058,12 +1060,13 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Gate bypass regressions (T37-T43)
+# Gate bypass regressions (T37-T46)
 # ---------------------------------------------------------------------------
 # The fixture lives in a subdirectory of its git repository, like the bundled examples.
 GATE_REPO="${TMP}/gate-repo"
 GATE_WS="${GATE_REPO}/app"
 GATE_LOG="${TMP}/gate-log.txt"
+GATE_OK=1
 
 make_gate_ws() {
   rm -rf "$GATE_REPO"
@@ -1091,8 +1094,6 @@ skip_codegraph = true
 EOF
   git_init_commit "$GATE_REPO"
   GATE_BASE=$(git -C "$GATE_REPO" rev-parse HEAD)
-  : > "$GATE_LOG"
-  GATE_OK=1
 }
 
 # gate_expect <label> <ok|fail> <expected output> <verify args / env prefix...>
@@ -1113,6 +1114,8 @@ gate_report() {
   else
     fail "$1" "$(cat "$GATE_LOG")"
   fi
+  GATE_OK=1
+  : > "$GATE_LOG"
 }
 
 # T37: committing a spec edit does not hide it from --base / BODD_BASE
@@ -1204,8 +1207,61 @@ gate_expect "assume-unchanged spec edit" fail "Spec/boundary files differ from H
 make_gate_ws
 gate_expect "spec edited by tests" fail "changed while the gate was running" "GATE_TEST_HOOK='echo x > spec/contract.txt' '${VERIFY}'"
 make_gate_ws
-gate_expect "impl edited by tests" ok "this result covers only tree=" "GATE_TEST_HOOK='echo x > src/impl.txt' '${VERIFY}'"
+gate_expect "impl edited by tests" fail "no single state was verified" "GATE_TEST_HOOK='echo x > src/impl.txt' '${VERIFY}'"
+if grep -q "VERIFIED:" "$OUT"; then
+  GATE_OK=0
+  echo "VERIFIED printed for an unstable run" >> "$GATE_LOG"
+fi
+for FLAG in assume-unchanged skip-worktree; do
+  make_gate_ws
+  git -C "$GATE_REPO" update-index "--${FLAG}" app/spec/contract.txt app/src/init.txt
+  rm "${GATE_WS}/spec/contract.txt"
+  gate_expect "${FLAG} spec deletion" fail "Spec/boundary files differ from HEAD" "'${VERIFY}'"
+  echo "contract" > "${GATE_WS}/spec/contract.txt"
+  rm "${GATE_WS}/src/init.txt"
+  gate_expect "${FLAG} deletion outside impl" fail "app/src/init.txt" "'${VERIFY}'"
+done
 gate_report "T43 hidden and mid-run edits detected"
+
+# T44: spec_paths outside the project directory are compared with --base too
+make_gate_ws
+sed -i.bak 's|"spec/"|"spec/", "../other.txt"|' "${GATE_WS}/bodd.toml" && rm -f "${GATE_WS}/bodd.toml.bak"
+git_commit_all "$GATE_REPO" "declare shared spec"
+GATE_BASE=$(git -C "$GATE_REPO" rev-parse HEAD)
+gate_expect "unchanged shared spec" ok "boundary=base" "'${VERIFY}' --base ${GATE_BASE}"
+echo "weakened" > "${GATE_REPO}/other.txt"
+git_commit_all "$GATE_REPO" "weaken shared spec"
+gate_expect "committed shared spec edit" fail "other.txt" "'${VERIFY}' --base ${GATE_BASE}"
+gate_report "T44 committed edits to specs outside the project directory rejected"
+
+# T45: positional exclusions and symlinked manifests cannot hide boundary content
+make_gate_ws
+for EXCLUSION in ':(exclude)spec/contract.txt' ':(top,exclude)app/spec' ':!spec' ':^spec' ':/!app/spec'; do
+  gate_expect "exclusion ${EXCLUSION}" fail "Positional exclusions" "'${VERIFY}' custom '${EXCLUSION}'"
+done
+gate_expect "additive glob" ok "scope=checked" "'${VERIFY}' custom ':(glob)spec/**' ':/app/src/init.txt'"
+mv "${GATE_WS}/bodd.toml" "${GATE_REPO}/shared.toml"
+ln -s ../shared.toml "${GATE_WS}/bodd.toml"
+git_commit_all "$GATE_REPO" "symlink manifest"
+gate_expect "symlinked manifest" fail "Manifest is a symbolic link" "'${VERIFY}'"
+gate_report "T45 positional exclusions and symlinked manifests rejected"
+
+# T46: impl_paths globs accept exactly what reset_impl.sh --all resets
+make_gate_ws
+mkdir -p "${GATE_WS}/src/features/calc"
+echo "export const a = 1;" > "${GATE_WS}/src/features/calc/gen.impl.ts"
+echo "export const b = 1;" > "${GATE_WS}/src/features/calc/other.ts"
+sed -i.bak 's|"src/impl\*"|"src/*.impl.ts"|' "${GATE_WS}/bodd.toml" && rm -f "${GATE_WS}/bodd.toml.bak"
+git_commit_all "$GATE_REPO" "nested impl"
+run_capture "$OUT" bash -c "cd '${GATE_WS}' && '${RESET}' --all"
+if ! grep -q "REGENERATE" "${GATE_WS}/src/features/calc/gen.impl.ts"; then
+  GATE_OK=0
+  { echo "reset_impl.sh --all did not reset the nested file"; cat "$OUT"; } >> "$GATE_LOG"
+fi
+gate_expect "nested impl after reset" ok "scope=checked" "'${VERIFY}'"
+echo "export const b = 2;" > "${GATE_WS}/src/features/calc/other.ts"
+gate_expect "nested non-impl" fail "other.ts" "'${VERIFY}'"
+gate_report "T46 impl_paths globs match reset_impl.sh"
 
 echo "----------------------------------------"
 printf 'Summary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
