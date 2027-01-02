@@ -1,0 +1,43 @@
+# BoDD pull-request gate. Copy to .github/workflows/bodd.yml in the target repository, then:
+#   1. Replace <pinned-commit> below with a commit of boundary-driven-dev that you have reviewed.
+#   2. Create the repository variable BODD_APPROVERS (Settings > Secrets and variables > Actions > Variables)
+#      with the GitHub logins that may approve boundary changes, e.g. "alice bob".
+#   3. Install the project's toolchain where marked.
+#   4. Protect the target branch: require a pull request, the check "bodd-gate", and up-to-date branches.
+#      Also require code-owner review for /.github/ (CODEOWNERS): a pull request runs its own version of
+#      this file, so without that rule it could disable the gate.
+name: BoDD
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  bodd-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the merge result
+        uses: actions/checkout@v4
+        with:
+          path: project
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check out the gate scripts (not from the pull request)
+        uses: actions/checkout@v4
+        with:
+          repository: CAPHTECH/boundary-driven-dev
+          ref: <pinned-commit>
+          path: bodd
+          persist-credentials: false
+      # Install the toolchain (and codegraphen, if [gates] forbid is used) here.
+      - name: Run the gate
+        working-directory: project # or the directory that holds bodd.toml, e.g. project/services/quota
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODD_PR_NUMBER: ${{ github.event.pull_request.number }}
+          BODD_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BODD_APPROVERS: ${{ vars.BODD_APPROVERS }}
+        run: '"$GITHUB_WORKSPACE/bodd/skills/boundary-driven-dev/scripts/ci_gate.sh"'
