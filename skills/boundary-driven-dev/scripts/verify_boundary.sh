@@ -310,6 +310,39 @@ take_snapshot() (
   snap_git write-tree
 )
 
+# List initialized submodules with uncommitted contents. A git tree records only a submodule's commit,
+# so tree= would not describe the code that was actually tested.
+list_dirty_submodules() (
+  unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX
+  cd "$1" || exit 1
+  LINKS=$(git -c core.quotepath=off ls-files -s) || exit 1
+  while IFS= read -r ENTRY; do
+    [[ "$ENTRY" == 160000\ * ]] || continue
+    SUB="${ENTRY#*$'\t'}"
+    [ -e "$SUB/.git" ] || continue
+    SUB_STATUS=$(git -C "$SUB" status --porcelain --untracked-files=normal --ignore-submodules=none) || exit 1
+    SUB_HIDDEN=$(git -C "$SUB" ls-files -v | sed -n '/^[a-z]/p') || exit 1 # assume-unchanged files
+    if [ -n "$SUB_STATUS" ] || [ -n "$SUB_HIDDEN" ]; then
+      printf '%s\n' "$2$SUB"
+    else
+      list_dirty_submodules "$SUB" "$2$SUB/" || exit 1
+    fi
+  done <<< "$LINKS"
+)
+
+require_clean_submodules() {
+  local dirty
+  if ! dirty=$(list_dirty_submodules "$GIT_TOP" ""); then
+    echo "ERROR [ENV_ERROR]: Could not inspect submodules." >&2
+    exit 1
+  fi
+  if [ -n "$dirty" ]; then
+    echo "ERROR [BOUNDARY_VIOLATION]: Submodules have uncommitted changes, which the verified tree cannot record:" >&2
+    printf '%s\n' "$dirty" >&2
+    exit 1
+  fi
+}
+
 # List paths (relative to the repository root) that differ between two trees/commits.
 changed_paths() {
   local from="$1" to="$2" z=""
@@ -318,7 +351,7 @@ changed_paths() {
     z="-z"
     shift
   fi
-  snap_git -c core.quotepath=off diff --no-ext-diff --no-renames --ignore-submodules=none --name-only ${z:+"$z"} "$from" "$to" -- "$@"
+  snap_git -c core.quotepath=off -c diff.relative=false diff --no-ext-diff --no-renames --ignore-submodules=none --name-only ${z:+"$z"} "$from" "$to" -- "$@"
 }
 
 extract_cycle_paths() {
@@ -447,6 +480,10 @@ elif [ -f "bodd.toml" ]; then
 fi
 
 if [ -n "$MANIFEST_PATH" ] && [ -L "$MANIFEST_PATH" ]; then
+  if [[ "$(git ls-tree HEAD -- "$MANIFEST_PATH" 2>/dev/null || true)" == 100* ]]; then
+    echo "ERROR [BOUNDARY_VIOLATION]: Manifest was replaced by a symbolic link: ${MANIFEST_PATH}" >&2
+    exit 1
+  fi
   echo "ERROR [ENV_ERROR]: Manifest is a symbolic link, so git cannot verify its contents: ${MANIFEST_PATH}" >&2
   echo "       Pass the real file with --manifest, or commit a regular bodd.toml." >&2
   exit 1
@@ -479,70 +516,6 @@ if [ -n "$MANIFEST_PATH" ]; then
 fi
 LANG_MODE="${LANG_MODE:-rust}"
 
-EFFECTIVE_SKIP_CODEGRAPH="${SKIP_CODEGRAPH:-}"
-if [ -z "${SKIP_CODEGRAPH+x}" ] && [ -n "$MANIFEST_PATH" ]; then
-  MANIFEST_SKIP=$(toml_scalar "$MANIFEST_PATH" "gates" "skip_codegraph")
-  if [ "$MANIFEST_SKIP" = "true" ]; then
-    EFFECTIVE_SKIP_CODEGRAPH="1"
-  else
-    EFFECTIVE_SKIP_CODEGRAPH="0"
-  fi
-elif [ -z "$EFFECTIVE_SKIP_CODEGRAPH" ]; then
-  EFFECTIVE_SKIP_CODEGRAPH="0"
-fi
-
-MANIFEST_FORBID=""
-if [ -n "$MANIFEST_PATH" ]; then
-  MANIFEST_FORBID=$(toml_array "$MANIFEST_PATH" "gates" "forbid")
-fi
-
-EFFECTIVE_FORBID=""
-if [ -n "$MANIFEST_FORBID" ] && [ -n "${CODEGRAPH_FORBID:-}" ]; then
-  EFFECTIVE_FORBID="${MANIFEST_FORBID}"$'\n'"${CODEGRAPH_FORBID}"
-elif [ -n "$MANIFEST_FORBID" ]; then
-  EFFECTIVE_FORBID="$MANIFEST_FORBID"
-else
-  EFFECTIVE_FORBID="${CODEGRAPH_FORBID:-}"
-fi
-
-EFFECTIVE_CODEGRAPH_SCOPE=""
-if [ -n "${CODEGRAPH_SCOPE+x}" ] && [ -n "${CODEGRAPH_SCOPE}" ]; then
-  EFFECTIVE_CODEGRAPH_SCOPE="$CODEGRAPH_SCOPE"
-elif [ -n "$MANIFEST_PATH" ]; then
-  MANIFEST_SCOPE=$(toml_scalar "$MANIFEST_PATH" "gates" "codegraph_scope")
-  if [ -n "$MANIFEST_SCOPE" ]; then
-    EFFECTIVE_CODEGRAPH_SCOPE="$MANIFEST_SCOPE"
-  else
-    EFFECTIVE_CODEGRAPH_SCOPE="repo"
-  fi
-else
-  EFFECTIVE_CODEGRAPH_SCOPE="repo"
-fi
-
-if [ "$EFFECTIVE_CODEGRAPH_SCOPE" != "repo" ] && [ "$EFFECTIVE_CODEGRAPH_SCOPE" != "slice" ]; then
-  echo "ERROR [ENV_ERROR]: Invalid codegraph_scope '${EFFECTIVE_CODEGRAPH_SCOPE}'. Use 'repo' or 'slice'." >&2
-  exit 1
-fi
-
-EFFECTIVE_CODEGRAPH_SCOPE_MODE=""
-if [ -n "${CODEGRAPH_SCOPE_MODE+x}" ] && [ -n "${CODEGRAPH_SCOPE_MODE}" ]; then
-  EFFECTIVE_CODEGRAPH_SCOPE_MODE="$CODEGRAPH_SCOPE_MODE"
-elif [ -n "$MANIFEST_PATH" ]; then
-  MANIFEST_SCOPE_MODE=$(toml_scalar "$MANIFEST_PATH" "gates" "codegraph_scope_mode")
-  if [ -n "$MANIFEST_SCOPE_MODE" ]; then
-    EFFECTIVE_CODEGRAPH_SCOPE_MODE="$MANIFEST_SCOPE_MODE"
-  else
-    EFFECTIVE_CODEGRAPH_SCOPE_MODE="intersecting"
-  fi
-else
-  EFFECTIVE_CODEGRAPH_SCOPE_MODE="intersecting"
-fi
-
-if [ "$EFFECTIVE_CODEGRAPH_SCOPE_MODE" != "intersecting" ] && [ "$EFFECTIVE_CODEGRAPH_SCOPE_MODE" != "closed" ]; then
-  echo "ERROR [ENV_ERROR]: Invalid codegraph_scope_mode '${EFFECTIVE_CODEGRAPH_SCOPE_MODE}'. Use 'intersecting' or 'closed'." >&2
-  exit 1
-fi
-
 MANIFEST_SCOPE_PATHS=()
 MANIFEST_IMPL_PATHS=()
 MANIFEST_ALLOW_PATHS=()
@@ -556,25 +529,6 @@ if [ -n "$MANIFEST_PATH" ]; then
   while IFS= read -r ALLOW_ITEM; do
     [ -n "$ALLOW_ITEM" ] && MANIFEST_ALLOW_PATHS+=("$ALLOW_ITEM")
   done < <(toml_array "$MANIFEST_PATH" "gates" "allow_paths")
-fi
-
-FORBID_STATUS="none"
-if [ -n "$(printf '%s' "$EFFECTIVE_FORBID" | tr -d '; \t\r\n')" ]; then
-  FORBID_STATUS="checked"
-  FORBID_BLOCKER=""
-  if [ "$EFFECTIVE_SKIP_CODEGRAPH" = "1" ]; then
-    FORBID_BLOCKER="codegraphen is skipped (SKIP_CODEGRAPH=1 or [gates] skip_codegraph = true)"
-  elif ! command -v codegraphen >/dev/null 2>&1; then
-    FORBID_BLOCKER="codegraphen CLI not found in PATH"
-  fi
-  if [ -n "$FORBID_BLOCKER" ]; then
-    if [ "${ALLOW_UNCHECKED_FORBID:-0}" != "1" ]; then
-      echo "ERROR [ENV_ERROR]: Forbidden-call rules are declared but cannot be checked: ${FORBID_BLOCKER}." >&2
-      echo "       Install/enable codegraphen, or set ALLOW_UNCHECKED_FORBID=1 to accept an unchecked run." >&2
-      exit 1
-    fi
-    FORBID_STATUS="unchecked"
-  fi
 fi
 
 echo "==> [1/4] Checking boundary integrity (spec files must be unmodified)..."
@@ -696,6 +650,10 @@ if command -v git >/dev/null 2>&1 && git rev-parse --verify --quiet 'HEAD^{commi
   if [ -n "$MANIFEST_PATH" ]; then
     MANIFEST_REAL="$(cd "$(dirname "$MANIFEST_PATH")" && pwd -P)/$(basename "$MANIFEST_PATH")"
     if [[ "$MANIFEST_REAL" != "${GIT_TOP}/"* ]]; then
+      if [ "$BASE_ID" != "none" ]; then
+        echo "ERROR [ENV_ERROR]: --base cannot vouch for a manifest outside this git repository: ${MANIFEST_PATH}" >&2
+        exit 1
+      fi
       echo "    WARN: Manifest is outside this git repository; its integrity is not checked."
     else
       MANIFEST_REL="${MANIFEST_REAL#"${GIT_TOP}/"}"
@@ -736,9 +694,95 @@ if command -v git >/dev/null 2>&1 && git rev-parse --verify --quiet 'HEAD^{commi
   elif [ -n "$MANIFEST_PATH" ]; then
     echo "    WARN: No [volatile] impl_paths in manifest. Changes outside impl are NOT detected."
   fi
+  require_clean_submodules
 elif [ -n "$BASE_REV" ]; then
   echo "ERROR [ENV_ERROR]: --base requires a git repository with at least one commit." >&2
   exit 1
+fi
+
+# Gate settings are evaluated only after the boundary checks, so an edited manifest is reported as
+# BOUNDARY_VIOLATION rather than as a configuration problem.
+EFFECTIVE_SKIP_CODEGRAPH="${SKIP_CODEGRAPH:-}"
+if [ -z "${SKIP_CODEGRAPH+x}" ] && [ -n "$MANIFEST_PATH" ]; then
+  MANIFEST_SKIP=$(toml_scalar "$MANIFEST_PATH" "gates" "skip_codegraph")
+  if [ "$MANIFEST_SKIP" = "true" ]; then
+    EFFECTIVE_SKIP_CODEGRAPH="1"
+  else
+    EFFECTIVE_SKIP_CODEGRAPH="0"
+  fi
+elif [ -z "$EFFECTIVE_SKIP_CODEGRAPH" ]; then
+  EFFECTIVE_SKIP_CODEGRAPH="0"
+fi
+
+MANIFEST_FORBID=""
+if [ -n "$MANIFEST_PATH" ]; then
+  MANIFEST_FORBID=$(toml_array "$MANIFEST_PATH" "gates" "forbid")
+fi
+
+EFFECTIVE_FORBID=""
+if [ -n "$MANIFEST_FORBID" ] && [ -n "${CODEGRAPH_FORBID:-}" ]; then
+  EFFECTIVE_FORBID="${MANIFEST_FORBID}"$'\n'"${CODEGRAPH_FORBID}"
+elif [ -n "$MANIFEST_FORBID" ]; then
+  EFFECTIVE_FORBID="$MANIFEST_FORBID"
+else
+  EFFECTIVE_FORBID="${CODEGRAPH_FORBID:-}"
+fi
+
+EFFECTIVE_CODEGRAPH_SCOPE=""
+if [ -n "${CODEGRAPH_SCOPE+x}" ] && [ -n "${CODEGRAPH_SCOPE}" ]; then
+  EFFECTIVE_CODEGRAPH_SCOPE="$CODEGRAPH_SCOPE"
+elif [ -n "$MANIFEST_PATH" ]; then
+  MANIFEST_SCOPE=$(toml_scalar "$MANIFEST_PATH" "gates" "codegraph_scope")
+  if [ -n "$MANIFEST_SCOPE" ]; then
+    EFFECTIVE_CODEGRAPH_SCOPE="$MANIFEST_SCOPE"
+  else
+    EFFECTIVE_CODEGRAPH_SCOPE="repo"
+  fi
+else
+  EFFECTIVE_CODEGRAPH_SCOPE="repo"
+fi
+
+if [ "$EFFECTIVE_CODEGRAPH_SCOPE" != "repo" ] && [ "$EFFECTIVE_CODEGRAPH_SCOPE" != "slice" ]; then
+  echo "ERROR [ENV_ERROR]: Invalid codegraph_scope '${EFFECTIVE_CODEGRAPH_SCOPE}'. Use 'repo' or 'slice'." >&2
+  exit 1
+fi
+
+EFFECTIVE_CODEGRAPH_SCOPE_MODE=""
+if [ -n "${CODEGRAPH_SCOPE_MODE+x}" ] && [ -n "${CODEGRAPH_SCOPE_MODE}" ]; then
+  EFFECTIVE_CODEGRAPH_SCOPE_MODE="$CODEGRAPH_SCOPE_MODE"
+elif [ -n "$MANIFEST_PATH" ]; then
+  MANIFEST_SCOPE_MODE=$(toml_scalar "$MANIFEST_PATH" "gates" "codegraph_scope_mode")
+  if [ -n "$MANIFEST_SCOPE_MODE" ]; then
+    EFFECTIVE_CODEGRAPH_SCOPE_MODE="$MANIFEST_SCOPE_MODE"
+  else
+    EFFECTIVE_CODEGRAPH_SCOPE_MODE="intersecting"
+  fi
+else
+  EFFECTIVE_CODEGRAPH_SCOPE_MODE="intersecting"
+fi
+
+if [ "$EFFECTIVE_CODEGRAPH_SCOPE_MODE" != "intersecting" ] && [ "$EFFECTIVE_CODEGRAPH_SCOPE_MODE" != "closed" ]; then
+  echo "ERROR [ENV_ERROR]: Invalid codegraph_scope_mode '${EFFECTIVE_CODEGRAPH_SCOPE_MODE}'. Use 'intersecting' or 'closed'." >&2
+  exit 1
+fi
+
+FORBID_STATUS="none"
+if [ -n "$(printf '%s' "$EFFECTIVE_FORBID" | tr -d '; \t\r\n')" ]; then
+  FORBID_STATUS="checked"
+  FORBID_BLOCKER=""
+  if [ "$EFFECTIVE_SKIP_CODEGRAPH" = "1" ]; then
+    FORBID_BLOCKER="codegraphen is skipped (SKIP_CODEGRAPH=1 or [gates] skip_codegraph = true)"
+  elif ! command -v codegraphen >/dev/null 2>&1; then
+    FORBID_BLOCKER="codegraphen CLI not found in PATH"
+  fi
+  if [ -n "$FORBID_BLOCKER" ]; then
+    if [ "${ALLOW_UNCHECKED_FORBID:-0}" != "1" ]; then
+      echo "ERROR [ENV_ERROR]: Forbidden-call rules are declared but cannot be checked: ${FORBID_BLOCKER}." >&2
+      echo "       Install/enable codegraphen, or set ALLOW_UNCHECKED_FORBID=1 to accept an unchecked run." >&2
+      exit 1
+    fi
+    FORBID_STATUS="unchecked"
+  fi
 fi
 
 MANIFEST_LINT_CMD=""
@@ -1150,6 +1194,7 @@ else
 fi
 
 if [ -n "$TREE_ID" ]; then
+  require_clean_submodules
   if ! END_TREE_ID=$(take_snapshot 2>"${SNAP_DIR}/err"); then
     echo "ERROR [ENV_ERROR]: Could not snapshot the working tree after the run:" >&2
     cat "${SNAP_DIR}/err" >&2

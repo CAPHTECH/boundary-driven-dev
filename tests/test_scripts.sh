@@ -1060,7 +1060,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Gate bypass regressions (T37-T46)
+# Gate bypass regressions (T37-T48)
 # ---------------------------------------------------------------------------
 # The fixture lives in a subdirectory of its git repository, like the bundled examples.
 GATE_REPO="${TMP}/gate-repo"
@@ -1197,6 +1197,9 @@ cp "${GATE_WS}/bodd.toml" "${GATE_WS}/mine.toml"
 gate_expect "new manifest" fail "Manifest is not part of HEAD" "'${VERIFY}' --manifest mine.toml"
 rm -f "${GATE_WS}/mine.toml" "${GATE_WS}/bodd.toml"
 gate_expect "deleted manifest" fail "missing from the working tree" "'${VERIFY}' rust"
+make_gate_ws
+cp "${GATE_WS}/bodd.toml" "${TMP}/external.toml"
+gate_expect "external manifest with base" fail "cannot vouch for a manifest outside" "'${VERIFY}' --base ${GATE_BASE} --manifest '${TMP}/external.toml'"
 gate_report "T42 manifest edits, replacement and deletion rejected"
 
 # T43: edits hidden from git diff, or made while the gate is running, are not reported as intact
@@ -1232,6 +1235,8 @@ gate_expect "unchanged shared spec" ok "boundary=base" "'${VERIFY}' --base ${GAT
 echo "weakened" > "${GATE_REPO}/other.txt"
 git_commit_all "$GATE_REPO" "weaken shared spec"
 gate_expect "committed shared spec edit" fail "other.txt" "'${VERIFY}' --base ${GATE_BASE}"
+git -C "$GATE_REPO" config diff.relative true
+gate_expect "committed shared spec edit, diff.relative" fail "other.txt" "'${VERIFY}' --base ${GATE_BASE}"
 gate_report "T44 committed edits to specs outside the project directory rejected"
 
 # T45: positional exclusions and symlinked manifests cannot hide boundary content
@@ -1262,6 +1267,45 @@ gate_expect "nested impl after reset" ok "scope=checked" "'${VERIFY}'"
 echo "export const b = 2;" > "${GATE_WS}/src/features/calc/other.ts"
 gate_expect "nested non-impl" fail "other.ts" "'${VERIFY}'"
 gate_report "T46 impl_paths globs match reset_impl.sh"
+
+# T47: uncommitted submodule contents are not certified, before or after the run, at any depth
+SUB_INNER="${TMP}/sub-inner"
+SUB_LIB="${TMP}/sub-lib"
+mkdir -p "$SUB_INNER" "$SUB_LIB"
+echo "inner" > "${SUB_INNER}/inner.txt"
+git_init_commit "$SUB_INNER"
+echo "lib" > "${SUB_LIB}/lib.txt"
+git_init_commit "$SUB_LIB"
+git -C "$SUB_LIB" -c protocol.file.allow=always submodule --quiet add "$SUB_INNER" inner
+git_commit_all "$SUB_LIB" "nested submodule"
+make_gate_ws
+git -C "$GATE_REPO" -c protocol.file.allow=always submodule --quiet add "$SUB_LIB" app/vendor
+git -C "$GATE_REPO" -c protocol.file.allow=always submodule --quiet update --init --recursive
+git_commit_all "$GATE_REPO" "add submodule"
+gate_expect "clean submodule" ok "scope=checked" "'${VERIFY}' --base HEAD"
+gate_expect "submodule edited by tests" fail "Submodules have uncommitted changes" "GATE_TEST_HOOK='echo x > vendor/lib.txt' '${VERIFY}' --base HEAD"
+gate_expect "dirty submodule" fail "app/vendor" "'${VERIFY}' --base HEAD"
+gate_expect "dirty submodule restored by tests" fail "app/vendor" "GATE_TEST_HOOK='echo lib > vendor/lib.txt' '${VERIFY}' --base HEAD"
+git -C "${GATE_WS}/vendor" update-index --assume-unchanged lib.txt
+gate_expect "hidden dirty submodule" fail "app/vendor" "'${VERIFY}' --base HEAD"
+git -C "${GATE_WS}/vendor" update-index --no-assume-unchanged lib.txt
+git -C "${GATE_WS}/vendor" checkout -q -- lib.txt
+git -C "${GATE_WS}/vendor/inner" update-index --assume-unchanged inner.txt
+echo "x" > "${GATE_WS}/vendor/inner/inner.txt"
+gate_expect "hidden dirty nested submodule" fail "app/vendor/inner" "'${VERIFY}' --base HEAD"
+gate_report "T47 uncommitted submodule contents rejected"
+
+# T48: manifest edits are reported as boundary violations even when they also break gate settings
+make_gate_ws
+cp "${GATE_WS}/bodd.toml" "${TMP}/manifest.orig"
+echo 'forbid = ["a=>b"]' >> "${GATE_WS}/bodd.toml"
+gate_expect "uncheckable forbid added" fail "[BOUNDARY_VIOLATION]: Manifest differs" "'${VERIFY}' --base ${GATE_BASE}"
+{ cat "${TMP}/manifest.orig"; echo 'codegraph_scope = "bogus"'; } > "${GATE_WS}/bodd.toml"
+gate_expect "invalid scope added" fail "[BOUNDARY_VIOLATION]: Manifest differs" "'${VERIFY}' --base ${GATE_BASE}"
+rm -f "${GATE_WS}/bodd.toml"
+ln -s "${TMP}/manifest.orig" "${GATE_WS}/bodd.toml"
+gate_expect "manifest replaced by symlink" fail "[BOUNDARY_VIOLATION]: Manifest was replaced" "'${VERIFY}' --base ${GATE_BASE}"
+gate_report "T48 manifest edits are classified as boundary violations"
 
 echo "----------------------------------------"
 printf 'Summary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"

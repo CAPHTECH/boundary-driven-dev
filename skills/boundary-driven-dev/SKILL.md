@@ -142,6 +142,8 @@ Once every `[Q1]..` from Phase A is resolved and all `todo!()` placeholders are 
 ### Accepting the Result
 A `PASS` covers only the recorded tree. Before accepting, confirm `base=` is the approved Phase A commit and that `git rev-parse <commit>^{tree}` equals `tree=`. If they differ (later edits, or a merge that brought in other changes), re-run the gate on the state being accepted.
 
+Treat the Phase B session's own `PASS` as development feedback. Make the final decision from a run on a **fresh checkout** of the commit being accepted (for example in CI), with `--base` chosen by the reviewer or CI, not by the Phase B session.
+
 ---
 
 ## Phase C: Thin Host Wiring & Integration (Optional)

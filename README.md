@@ -161,6 +161,8 @@ With `bodd.toml`, the gate also rejects edits to the manifest itself and, when `
 ==> VERIFIED: tree=<git tree> head=<commit> base=<commit|none> boundary=base|uncommitted-only|skipped scope=checked|skipped forbid=checked|unchecked|none
 ```
 
+Treat a local `PASS` as development feedback: local git configuration, ignored files, and uncommitted state can still influence it. Make the final decision from a run on a fresh checkout of the commit being accepted (for example in CI), with `--base` set by the reviewer or CI rather than by the Phase B session, and with a copy of the scripts that Phase B cannot edit.
+
 When accepting the work, check that `base=` is the approved commit and that `git rev-parse <commit>^{tree}` equals `tree=`. Re-run the gate after merging if the merged tree differs.
 
 ---
