@@ -4,17 +4,34 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # ci_gate.sh needs both parents of the pull request merge commit
+          persist-credentials: false
       - name: Check shell script syntax
-        run: bash -n skills/boundary-driven-dev/scripts/verify_boundary.sh skills/boundary-driven-dev/scripts/reset_impl.sh skills/boundary-driven-dev/scripts/pre_tool_guard.sh tests/test_scripts.sh
+        run: bash -n skills/boundary-driven-dev/scripts/verify_boundary.sh skills/boundary-driven-dev/scripts/reset_impl.sh skills/boundary-driven-dev/scripts/pre_tool_guard.sh skills/boundary-driven-dev/scripts/ci_gate.sh tests/test_scripts.sh
       - name: Run regression self-tests
         run: ./tests/test_scripts.sh
+      # On pull requests, compare the examples with the target branch (see ci_gate.sh).
       - name: Verify Rust coupon example
         # codegraphen is not installed on this runner, so the forbid rule in bodd.toml is not checked here.
-        run: cd examples/rust-coupon && SKIP_CODEGRAPH=1 ALLOW_UNCHECKED_FORBID=1 ../../skills/boundary-driven-dev/scripts/verify_boundary.sh
+        working-directory: examples/rust-coupon
+        env: &gate-env
+          GATE: ${{ github.event_name == 'pull_request' && 'ci_gate.sh' || 'verify_boundary.sh' }}
+          GH_TOKEN: ${{ github.token }}
+          BODD_PR_NUMBER: ${{ github.event.pull_request.number }}
+          BODD_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BODD_APPROVERS: ${{ vars.BODD_APPROVERS }}
+        run: SKIP_CODEGRAPH=1 ALLOW_UNCHECKED_FORBID=1 "../../skills/boundary-driven-dev/scripts/$GATE"
       - name: Verify Python quota example
-        run: cd examples/python-quota && SKIP_CODEGRAPH=1 ../../skills/boundary-driven-dev/scripts/verify_boundary.sh
+        working-directory: examples/python-quota
+        env: *gate-env
+        run: SKIP_CODEGRAPH=1 "../../skills/boundary-driven-dev/scripts/$GATE"

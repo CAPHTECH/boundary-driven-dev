@@ -144,6 +144,8 @@ A `PASS` covers only the recorded tree. Before accepting, confirm `base=` is the
 
 Treat the Phase B session's own `PASS` as development feedback. Make the final decision from a run on a **fresh checkout** of the commit being accepted (for example in CI), with `--base` chosen by the reviewer or CI, not by the Phase B session.
 
+On GitHub, [github-actions-bodd.yml](./assets/github-actions-bodd.yml) does this for pull requests through [ci_gate.sh](./scripts/ci_gate.sh): the target branch is the approved baseline, and a boundary change needs an approving review from a listed approver. Merge Phase A first, then open Phase B as a separate pull request. Branch rules must require the check; the setup steps are in the file.
+
 ---
 
 ## Phase C: Thin Host Wiring & Integration (Optional)

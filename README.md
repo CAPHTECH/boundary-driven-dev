@@ -158,12 +158,26 @@ cd <project-root>
 With `bodd.toml`, the gate also rejects edits to the manifest itself and, when `[volatile] impl_paths` is declared, any other changed file under the project root (exceptions: `[gates] allow_paths` and git-ignored files). It fails if files change while it runs, so use check-only lint commands and commit lockfiles. The last line records the verified state:
 
 ```text
-==> VERIFIED: tree=<git tree> head=<commit> base=<commit|none> boundary=base|uncommitted-only|skipped scope=checked|skipped forbid=checked|unchecked|none
+==> VERIFIED: tree=<git tree> head=<commit> base=<commit|none> boundary=base|uncommitted-only|skipped scope=checked|host-only|skipped forbid=checked|unchecked|none
 ```
 
 Treat a local `PASS` as development feedback: local git configuration, ignored files, and uncommitted state can still influence it. Make the final decision from a run on a fresh checkout of the commit being accepted (for example in CI), with `--base` set by the reviewer or CI rather than by the Phase B session, and with a copy of the scripts that Phase B cannot edit.
 
 When accepting the work, check that `base=` is the approved commit and that `git rev-parse <commit>^{tree}` equals `tree=`. Re-run the gate after merging if the merged tree differs.
+
+### Enforcing the Gate on Pull Requests (GitHub Actions)
+Copy [`assets/github-actions-bodd.yml`](./skills/boundary-driven-dev/assets/github-actions-bodd.yml) to `.github/workflows/` and follow the setup steps at its top. It runs [`ci_gate.sh`](./skills/boundary-driven-dev/scripts/ci_gate.sh) on the merge result and uses the **target branch as the approved baseline**, so merge Phase A before opening the Phase B pull request.
+
+| Pull request changes | Result |
+| --- | --- |
+| Only `impl_paths` / `allow_paths` | Passes when lint and tests pass |
+| Neither the boundary nor `impl_paths` | Passes when lint and tests pass (`scope=host-only`) |
+| The boundary or `bodd.toml`, or `impl_paths` together with other files | Also needs an approving review of the current head by a login in `BODD_APPROVERS`; then re-run the failed job |
+
+Limits:
+- It blocks merging only if branch rules require the check. A pull request runs its own version of the workflow file, so also require code-owner review for `/.github/`.
+- GitHub does not let authors approve their own pull requests. If an agent opens pull requests with the approver's account, that person cannot approve them; give the agent a separate account.
+- The project's tests run in the same job as the gate. This stops mistakes and shortcuts, not code written to attack the runner.
 
 ---
 

@@ -122,12 +122,13 @@ skip_codegraph = false
 - Ensure `.codegraphen/` is listed in `.gitignore` before committing.
 
 ### 7. Verify Baseline, Lock, and Optionally Regenerate
-1. Run the boundary verification gate from the project root:
+1. Commit the extraction candidate (`bodd.toml`, boundary files, tests, and adapted `impl`). The gate rejects uncommitted or untracked boundary files, so it cannot run before this commit.
+2. Run the boundary verification gate from the project root:
    ```bash
    cd <project-root> && <boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh
    ```
    (Or pass `--manifest path/to/bodd.toml` if the manifest is not at the root.)
-2. Verify structural health when `codegraphen` is installed:
+3. Verify structural health when `codegraphen` is installed:
    ```bash
    codegraphen sync . --json
    codegraphen cycles --repo . --json
@@ -136,9 +137,9 @@ skip_codegraph = false
    - With `codegraph_scope = "repo"` (clean repos): confirm dependency cycles are `[]` and `layer_order_violations` is `0`.
    - With `codegraph_scope = "slice"` (brownfield repos with pre-existing legacy cycles): confirm `verify_boundary.sh` reports zero cycles intersecting the slice and passes all `[gates] forbid` rules; record pre-existing out-of-slice cycles/violations as baseline context.
    - Inspect implementation callees (`codegraphen callees "<impl_entry_cell_id>" --depth 3 --include-unresolved`) for Port-bypassing I/O.
-3. Confirm characterization/conformance tests pass with non-zero test count.
-4. Lock the extracted baseline with `git commit` (including `bodd.toml`, boundary files, tests, and adapted `impl`).
-5. **Optional Regeneration Check**: Once `[Q1]..` questions are resolved and owner-confirmed, reset only the volatile `impl` with `<boundary-driven-dev-skill-dir>/scripts/reset_impl.sh` (or `--all --manifest bodd.toml`) and regenerate from scratch in a **fresh session** using `bodd-implementer`.
+4. Confirm characterization/conformance tests pass with non-zero test count.
+5. If any check fails, fix it, commit, and repeat from step 2. The commit that passes is the extracted baseline; once the owner approves it, pass its SHA to Phase B as `--base <sha>`.
+6. **Optional Regeneration Check**: Once `[Q1]..` questions are resolved and owner-confirmed, reset only the volatile `impl` with `<boundary-driven-dev-skill-dir>/scripts/reset_impl.sh` (or `--all --manifest bodd.toml`) and regenerate from scratch in a **fresh session** using `bodd-implementer`.
 
 ### 8. Phase C — Thin Host Wiring & Integration Smoke
 After Phase B passes against the isolated slice, wire the verified slice into the host controller with minimal diff:
@@ -152,7 +153,7 @@ After Phase B passes against the isolated slice, wire the verified slice into th
 3. **Host Event / Lifecycle Wiring Table** *(when stateful / host-wired)*: Host trigger, Port call, payload source, and ordering / reset point.
 4. **Boundary & Port Definitions (`spec`)**: Types, errors, Ports, and contracts introduced.
 5. **Characterization / Conformance Tests**: Tests added, clearly distinguishing confirmed contracts from `[Q1]..` characterization snapshots.
-6. **`bodd.toml` & Verification Result**: Exact `verify_boundary.sh` (`codegraph_scope`) and `codegraphen` (`cycles`, `audit`, `forbid`) results plus baseline commit SHA (or readiness to commit).
+6. **`bodd.toml` & Verification Result**: Exact `verify_boundary.sh` (`codegraph_scope`) and `codegraphen` (`cycles`, `audit`, `forbid`) results plus baseline commit SHA.
 
 ## Guarantee Scope & Honest Limits
 - Extraction and passing characterization tests prove that **observed behavior is preserved within the covered test cases** and that the new static boundary separates `spec` from `impl` without in-slice cycles or forbidden call paths.

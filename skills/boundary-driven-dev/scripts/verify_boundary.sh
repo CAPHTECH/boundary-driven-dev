@@ -4,7 +4,7 @@ set -euo pipefail
 # Phase B (Implementation & Regeneration Mode) verification gate.
 # Run from the target project root directory.
 # Usage:
-#   <skill-dir>/scripts/verify_boundary.sh [--base <rev>] [--manifest <path>] [rust|ts|python|go|swift|custom] [spec_path_glob...]
+#   <skill-dir>/scripts/verify_boundary.sh [--base <rev>] [--allow-host-only] [--manifest <path>] [rust|ts|python|go|swift|custom] [spec_path_glob...]
 # Examples:
 #   <skill-dir>/scripts/verify_boundary.sh                                        # reads ./bodd.toml
 #   <skill-dir>/scripts/verify_boundary.sh --base <approved-phase-a-commit>       # also rejects committed boundary edits
@@ -23,6 +23,8 @@ set -euo pipefail
 #   - the manifest itself must be unmodified
 #   - if [volatile] impl_paths is declared, every other change under the current directory is rejected
 #     unless it matches [gates] allow_paths (lockfiles, host wiring, ...)
+#   - with --allow-host-only, a change that touches nothing under impl_paths is not limited that way
+#     (used by ci_gate.sh for pull requests unrelated to the slice); the boundary check still applies
 #
 # On success the last line records what was verified:
 #   ==> VERIFIED: tree=<git tree> head=<commit> base=<commit|none> boundary=... scope=... forbid=...
@@ -422,6 +424,7 @@ for cycle in data:
 MANIFEST_PATH=""
 EXPLICIT_MANIFEST=0
 BASE_REV="${BODD_BASE:-}"
+ALLOW_HOST_ONLY=0
 POSITIONAL=()
 
 while [ "$#" -gt 0 ]; do
@@ -440,6 +443,10 @@ while [ "$#" -gt 0 ]; do
         echo "ERROR [ENV_ERROR]: --base requires a commit." >&2
         exit 1
       fi
+      shift
+      ;;
+    --allow-host-only)
+      ALLOW_HOST_ONLY=1
       shift
       ;;
     --manifest)
@@ -675,22 +682,32 @@ if command -v git >/dev/null 2>&1 && git rev-parse --verify --quiet 'HEAD^{commi
     # match_glob is shared with reset_impl.sh, so whatever --all resets is also accepted here.
     PREFIX=$(git rev-parse --show-prefix)
     CHANGED=""
+    IMPL_CHANGED=0
     changed_paths "$REF_ID" "$TREE_ID" -z . > "${SNAP_DIR}/scope"
     while IFS= read -r -d '' CHANGED_ITEM; do
-      for arg in "${MANIFEST_IMPL_PATHS[@]}" ${MANIFEST_ALLOW_PATHS[@]+"${MANIFEST_ALLOW_PATHS[@]}"}; do
+      for arg in "${MANIFEST_IMPL_PATHS[@]}"; do
+        if match_glob "${CHANGED_ITEM#"$PREFIX"}" "${arg#:(glob)}"; then
+          IMPL_CHANGED=1
+          continue 2
+        fi
+      done
+      for arg in ${MANIFEST_ALLOW_PATHS[@]+"${MANIFEST_ALLOW_PATHS[@]}"}; do
         if match_glob "${CHANGED_ITEM#"$PREFIX"}" "${arg#:(glob)}"; then
           continue 2
         fi
       done
       CHANGED+="${CHANGED:+$'\n'}${CHANGED_ITEM}"
     done < "${SNAP_DIR}/scope"
-    if [ -n "$CHANGED" ]; then
+    SCOPE_STATUS="checked"
+    if [ -n "$CHANGED" ] && [ "$ALLOW_HOST_ONLY" -eq 1 ] && [ "$IMPL_CHANGED" -eq 0 ]; then
+      SCOPE_STATUS="host-only"
+      echo "    Nothing under [volatile] impl_paths changed. Other changed files are accepted (--allow-host-only)."
+    elif [ -n "$CHANGED" ]; then
       echo "ERROR [BOUNDARY_VIOLATION]: Files outside [volatile] impl_paths differ from ${REF_LABEL}:" >&2
       printf '%s\n' "$CHANGED" >&2
       echo "       Revert them, or have Phase A add generated files to .gitignore or [gates] allow_paths." >&2
       exit 1
     fi
-    SCOPE_STATUS="checked"
   elif [ -n "$MANIFEST_PATH" ]; then
     echo "    WARN: No [volatile] impl_paths in manifest. Changes outside impl are NOT detected."
   fi

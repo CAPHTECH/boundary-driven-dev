@@ -9,6 +9,7 @@ REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SKILL_DIR="${REPO_ROOT}/skills/boundary-driven-dev"
 VERIFY="${SKILL_DIR}/scripts/verify_boundary.sh"
 RESET="${SKILL_DIR}/scripts/reset_impl.sh"
+CI_GATE="${SKILL_DIR}/scripts/ci_gate.sh"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -1060,7 +1061,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Gate bypass regressions (T37-T48)
+# Gate bypass regressions (T37-T52)
 # ---------------------------------------------------------------------------
 # The fixture lives in a subdirectory of its git repository, like the bundled examples.
 GATE_REPO="${TMP}/gate-repo"
@@ -1306,6 +1307,110 @@ rm -f "${GATE_WS}/bodd.toml"
 ln -s "${TMP}/manifest.orig" "${GATE_WS}/bodd.toml"
 gate_expect "manifest replaced by symlink" fail "[BOUNDARY_VIOLATION]: Manifest was replaced" "'${VERIFY}' --base ${GATE_BASE}"
 gate_report "T48 manifest edits are classified as boundary violations"
+
+# T49: --allow-host-only lifts the scope rule only when impl is untouched, and never the boundary rule
+make_gate_ws
+echo "host" > "${GATE_WS}/src/init.txt"
+gate_expect "host change" ok "scope=host-only" "'${VERIFY}' --base ${GATE_BASE} --allow-host-only"
+gate_expect "host change, default" fail "src/init.txt" "'${VERIFY}' --base ${GATE_BASE}"
+echo "new impl" > "${GATE_WS}/src/impl.txt"
+gate_expect "impl mixed with host" fail "src/init.txt" "'${VERIFY}' --base ${GATE_BASE} --allow-host-only"
+git -C "$GATE_REPO" checkout -q -- .
+echo "new impl" > "${GATE_WS}/src/impl.txt"
+gate_expect "impl only" ok "scope=checked" "'${VERIFY}' --base ${GATE_BASE} --allow-host-only"
+git -C "$GATE_REPO" checkout -q -- .
+echo "weakened" > "${GATE_WS}/spec/contract.txt"
+git_commit_all "$GATE_REPO" "weaken spec"
+gate_expect "boundary change" fail "Spec/boundary files differ from baseline" "'${VERIFY}' --base ${GATE_BASE} --allow-host-only"
+gate_report "T49 --allow-host-only keeps boundary and impl scope checks"
+
+# ci_gate.sh fixture: a merge commit like refs/pull/<n>/merge, plus a fake gh that serves $REVIEWS.
+FAKE_GH_DIR="${TMP}/fake-gh"
+REVIEWS="${TMP}/reviews.json"
+mkdir -p "$FAKE_GH_DIR"
+cat <<'EOF' > "${FAKE_GH_DIR}/gh"
+#!/usr/bin/env bash
+[ "$GH_TOKEN" = "secret" ] || { echo "gh: no token" >&2; exit 4; }
+[[ "$*" == *"repos/o/r/pulls/7/reviews"* ]] || { echo "gh: unexpected call: $*" >&2; exit 1; }
+while [ "$#" -gt 0 ]; do
+  [ "$1" = "--jq" ] && filter="$2"
+  shift
+done
+exec jq -r "$filter" "$REVIEWS"
+EOF
+chmod +x "${FAKE_GH_DIR}/gh"
+
+# make_pr <file> <content>: commit the edit on a PR branch, advance the target branch, and merge.
+make_pr() {
+  make_gate_ws
+  git -C "$GATE_REPO" checkout -q -b pr
+  echo "$2" > "${GATE_WS}/$1"
+  git_commit_all "$GATE_REPO" "pr change"
+  PR_HEAD=$(git -C "$GATE_REPO" rev-parse HEAD)
+  git -C "$GATE_REPO" checkout -q -b target "$GATE_BASE"
+  echo "target moved on" > "${GATE_REPO}/other.txt"
+  git_commit_all "$GATE_REPO" "target change"
+  PR_BASE=$(git -C "$GATE_REPO" rev-parse HEAD)
+  git -C "$GATE_REPO" -c user.name=t -c user.email=t@example.com merge -q --no-ff -m "merge pr" pr
+  echo '[]' > "$REVIEWS"
+  CI_ENV="env PATH='${FAKE_GH_DIR}':\"\$PATH\" REVIEWS='${REVIEWS}' GH_TOKEN=secret GITHUB_REPOSITORY=o/r BODD_PR_NUMBER=7"
+  CI_RUN="${CI_ENV} BODD_PR_HEAD=${PR_HEAD} BODD_APPROVERS='Alice, bob'"
+}
+
+# review <login> <state> <commit>: append a review
+review() {
+  jq --arg u "$1" --arg s "$2" --arg c "$3" '. + [{user: {login: $u}, state: $s, commit_id: $c}]' \
+    "$REVIEWS" > "${REVIEWS}.new" && mv "${REVIEWS}.new" "$REVIEWS"
+}
+
+if ! command -v jq >/dev/null 2>&1; then
+  skip "T50-T52 ci_gate.sh (jq not installed)"
+else
+  # T50: the baseline is the target branch, and only the real pull request merge is accepted
+  make_pr src/impl.txt "new impl"
+  gate_expect "impl PR" ok "base=${PR_BASE} boundary=base scope=checked" "${CI_RUN} '${CI_GATE}'"
+  gate_expect "token is hidden from tests" ok "token=[]" "GATE_TEST_HOOK='echo token=[\$GH_TOKEN]' ${CI_RUN} '${CI_GATE}'"
+  gate_expect "failing test" fail "broken impl" "GATE_TEST_HOOK='echo broken impl; false' ${CI_RUN} '${CI_GATE}'"
+  gate_expect "caller-chosen baseline" fail "chooses the baseline itself" "${CI_RUN} '${CI_GATE}' --base HEAD"
+  gate_expect "inherited baseline ignored" ok "base=${PR_BASE}" "BODD_BASE=no-such-rev ${CI_RUN} '${CI_GATE}'"
+  gate_expect "wrong head" fail "does not merge the pull request head" "${CI_ENV} BODD_PR_HEAD=${PR_BASE} '${CI_GATE}'"
+  git -C "$GATE_REPO" checkout -q pr
+  gate_expect "not a merge commit" fail "not the pull request's merge commit" "${CI_RUN} '${CI_GATE}'"
+  make_pr src/init.txt "host wiring"
+  gate_expect "host-only PR" ok "scope=host-only" "${CI_RUN} '${CI_GATE}'"
+  gate_report "T50 ci_gate.sh compares a pull request with its target branch"
+
+  # T51: a boundary change needs the current approval of a listed approver for exactly this head
+  make_pr spec/contract.txt "new contract"
+  gate_expect "no review" fail "[APPROVAL_REQUIRED]" "${CI_RUN} '${CI_GATE}'"
+  review mallory APPROVED "$PR_HEAD"
+  gate_expect "unlisted reviewer" fail "[APPROVAL_REQUIRED]" "${CI_RUN} '${CI_GATE}'"
+  review alice APPROVED "$GATE_BASE"
+  gate_expect "approval of an older head" fail "[APPROVAL_REQUIRED]" "${CI_RUN} '${CI_GATE}'"
+  review alice APPROVED "$PR_HEAD"
+  gate_expect "approved" ok "==> APPROVED: head=${PR_HEAD} base=${PR_BASE} by=alice" "${CI_RUN} '${CI_GATE}'"
+  gate_expect "no approvers configured" fail "none configured" "${CI_RUN} BODD_APPROVERS= '${CI_GATE}'"
+  gate_expect "approved but tests fail" fail "broken impl" "GATE_TEST_HOOK='echo broken impl; false' ${CI_RUN} '${CI_GATE}'"
+  review alice COMMENTED "$PR_HEAD"
+  gate_expect "comment keeps the approval" ok "by=alice" "${CI_RUN} '${CI_GATE}'"
+  review alice CHANGES_REQUESTED "$PR_HEAD"
+  gate_expect "approval withdrawn" fail "[APPROVAL_REQUIRED]" "${CI_RUN} '${CI_GATE}'"
+  review BOB APPROVED "$PR_HEAD"
+  gate_expect "second approver" ok "by=bob" "${CI_RUN} '${CI_GATE}'"
+  echo "not json" > "$REVIEWS"
+  gate_expect "review lookup fails" fail "Could not read the pull request's reviews" "${CI_RUN} '${CI_GATE}'"
+  gate_report "T51 ci_gate.sh requires approval for boundary changes"
+
+  # T52: an approval does not excuse failures that are not boundary findings
+  make_pr src/impl.txt "new impl"
+  review alice APPROVED "$PR_HEAD"
+  gate_expect "test failure with approval" fail "broken impl" "GATE_TEST_HOOK='echo broken impl; false' ${CI_RUN} '${CI_GATE}'"
+  if grep -q "Change approved" "$OUT"; then
+    GATE_OK=0
+    { echo "approval path was used for a test failure"; cat "$OUT"; } >> "$GATE_LOG"
+  fi
+  gate_report "T52 approval does not cover test failures"
+fi
 
 echo "----------------------------------------"
 printf 'Summary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
