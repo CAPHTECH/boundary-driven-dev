@@ -89,7 +89,7 @@ Select the appropriate rung from [verification-ladder.md](./references/verificat
 Passing types, conformance tests, and graph gates proves **internal spec consistency and spec-to-impl conformance**. It does **not** prove the spec captures the user's true business intent—confirm `[Q1]..` decisions explicitly with the owner.
 
 ### Phase A -> Phase B Handoff
-Once every `[Q1]..` from Phase A is resolved and all `todo!()` placeholders are removed from the conformance tests, **always lock the baseline with `git commit`** (including `bodd.toml` if used) before starting Phase B. Ensure `.codegraphen/` is listed in `.gitignore`.
+Once every `[Q1]..` from Phase A is resolved and all `todo!()` placeholders are removed from the conformance tests, **always lock the baseline with `git commit`** (including `bodd.toml` if used) before starting Phase B, and pass that commit SHA to Phase B as the approved baseline (`--base <sha>`). Ensure `.codegraphen/` is listed in `.gitignore`.
 
 ---
 
@@ -113,10 +113,11 @@ Once every `[Q1]..` from Phase A is resolved and all `todo!()` placeholders are 
 ### Workflow
 1. Read only the target `spec`, `conformance`, and (if present) `bodd.toml`.
 2. Implement only the target `impl` file(s) from scratch.
-3. Run [verify_boundary.sh](./scripts/verify_boundary.sh) (`<skill-dir>/scripts/verify_boundary.sh`) from the target project root to verify unmodified `spec` files, lints, all conformance tests (0-test runs are rejected), and the `codegraphen` structural gate (when installed).
-   - With `bodd.toml` at project root (zero-arg):
+3. Run [verify_boundary.sh](./scripts/verify_boundary.sh) (`<skill-dir>/scripts/verify_boundary.sh`) from the target project root to verify unmodified `spec` files, no changes outside `[volatile] impl_paths` (when declared), lints, all conformance tests (0-test runs are rejected), and the `codegraphen` structural gate (when installed; required if `[gates] forbid` rules are declared).
+   - Always pass the approved Phase A commit with `--base <sha>` (or `BODD_BASE`). Without it, only **uncommitted** boundary edits are detected and the gate prints a `WARN`.
+   - With `bodd.toml` at project root (positional globs, if any, only add to its `spec_paths`):
      ```bash
-     cd <project-root> && <skill-dir>/scripts/verify_boundary.sh
+     cd <project-root> && <skill-dir>/scripts/verify_boundary.sh --base <phase-a-commit>
      ```
    - With explicit manifest path:
      ```bash
@@ -136,7 +137,10 @@ Once every `[Q1]..` from Phase A is resolved and all `todo!()` placeholders are 
 ### Output Format (On Completion)
 1. Regenerated file path(s)
 2. Design / algorithm chosen (3 lines max)
-3. `verify_boundary.sh` (and `codegraphen`) execution result
+3. `verify_boundary.sh` (and `codegraphen`) execution result, including the final `==> VERIFIED: tree=...` line verbatim
+
+### Accepting the Result
+A `PASS` covers only the recorded tree. Before accepting, confirm `base=` is the approved Phase A commit and that `git rev-parse <commit>^{tree}` equals `tree=`. If they differ (later edits, or a merge that brought in other changes), re-run the gate on the state being accepted.
 
 ---
 
@@ -144,7 +148,7 @@ Once every `[Q1]..` from Phase A is resolved and all `todo!()` placeholders are 
 
 Passing Phase B proves the isolated slice conforms to `spec`—it does **not** prove a non-disposable host shell (e.g., an IME controller, HTTP router, or UI view controller) invokes the Port at the right lifecycle hook or passes populated fields.
 
-- **Scope**: Minimal adapter/wiring edits in the host shell plus integration/E2E tests only. Never patch `impl` business rules or weaken `spec` during Phase C.
+- **Scope**: Minimal adapter/wiring edits in the host shell plus integration/E2E tests only. Never patch `impl` business rules or weaken `spec` during Phase C. If `verify_boundary.sh --base` must keep passing after wiring, list the host files in `[gates] allow_paths` during Phase A.
 - **Verify every trigger path**: Walk each host event / lifecycle trigger mapped in Phase A (normal commit, alternate/live commit, cancel, reset, teardown) with an E2E test or event-trace check confirming the expected Port call order and payload.
 - **Escape Hatch**: If host reality contradicts a Phase A assumption (for example, a field is empty on one commit path or a reset hook fires too early), stop and report `SPEC_GAP` back to Phase A rather than hiding workarounds in `impl`.
 

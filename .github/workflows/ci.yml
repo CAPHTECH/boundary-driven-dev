@@ -14,6 +14,7 @@ jobs:
       - name: Run regression self-tests
         run: ./tests/test_scripts.sh
       - name: Verify Rust coupon example
-        run: cd examples/rust-coupon && SKIP_CODEGRAPH=1 ../../skills/boundary-driven-dev/scripts/verify_boundary.sh
+        # codegraphen is not installed on this runner, so the forbid rule in bodd.toml is not checked here.
+        run: cd examples/rust-coupon && SKIP_CODEGRAPH=1 ALLOW_UNCHECKED_FORBID=1 ../../skills/boundary-driven-dev/scripts/verify_boundary.sh
       - name: Verify Python quota example
         run: cd examples/python-quota && SKIP_CODEGRAPH=1 ../../skills/boundary-driven-dev/scripts/verify_boundary.sh

@@ -25,13 +25,13 @@ Understand the structure at low token cost before reading full implementations, 
 | Check for existing dependency cycles | `codegraph_cycles()` | `codegraphen cycles` |
 
 ### 2. Phase B (Verification Gate & Detecting Side-Effect Leaks)
-Step `[4/4]` of `scripts/verify_boundary.sh` runs the following automatically (auto-skipped when `codegraphen` is not installed; explicitly skippable with `SKIP_CODEGRAPH=1`):
+Step `[4/4]` of `scripts/verify_boundary.sh` runs the following automatically (auto-skipped when `codegraphen` is not installed; explicitly skippable with `SKIP_CODEGRAPH=1`). If forbid rules are declared, a skipped or missing `codegraphen` fails the gate unless `ALLOW_UNCHECKED_FORBID=1` is set, in which case the result is recorded as `forbid=unchecked`:
 
 1. `codegraphen sync . --json` — Refresh the graph index.
 2. `codegraphen cycles --repo . --json` — Fail if dependency cycles are not `[]` (or, under `codegraph_scope = "slice"`, fail only on cycles intersecting the target slice).
 3. `codegraphen audit --repo . --json` — Fail if `layer_order_violations` is non-zero (in `slice` mode on `codegraphen 0.16.0`, logged as non-blocking until native `--path` support lands).
 4. `codegraphen diff-impact --repo . --git-diff --summary` — Print blast radius and health summary for the current diff.
-5. When `CODEGRAPH_FORBID` is set — Run `codegraphen verify --from <FROM> --target <TARGET> --include-possible --json` and fail if any forbidden call path is not `"safe"`.
+5. When `CODEGRAPH_FORBID` or `[gates] forbid` is set — Run `codegraphen verify --from <FROM> --target <TARGET> --include-possible --json` and fail if any forbidden call path is not `"safe"`.
 
 **Brownfield slice scoping (`codegraph_scope = "slice"` / `CODEGRAPH_SCOPE=slice`)**:
 In brownfield repositories with pre-existing dependency cycles outside the extracted BoDD slice, prefer `codegraph_scope = "slice"` over `skip_codegraph = true` so slice-level cycle checks and `[gates] forbid` stay active:

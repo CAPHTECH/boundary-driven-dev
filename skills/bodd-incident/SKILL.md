@@ -68,7 +68,7 @@ Switch explicitly to **Phase A (Architect)** with human review before editing an
 Prevent *operational reward hacking* (silencing an alert by weakening a contract, permission check, or test):
 - Run Phase B remediation under both:
   - **Pre-tool write guard** (`<boundary-driven-dev-skill-dir>/scripts/pre_tool_guard.sh`), which rejects writes to built-in boundary/test patterns, `[boundary] spec_paths`, and `bodd.toml` during Phase B with exit code `2` and `ERROR [BOUNDARY_VIOLATION]`. (Only human-approved Phase A sessions may set `BODD_PHASE=A`.)
-  - **Post-edit gate** (`<boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh`), which verifies unmodified boundary paths, strict lints/typechecks, non-zero conformance tests, and `codegraphen` structural/forbidden-call gates.
+  - **Post-edit gate** (`<boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh`), run with `--base <approved-phase-a-commit>`, which verifies unmodified boundary paths, no changes outside `[volatile] impl_paths`, strict lints/typechecks, non-zero conformance tests, and `codegraphen` structural/forbidden-call gates.
 - Any `[BOUNDARY_VIOLATION]` during auto-remediation stops the run immediately and escalates to human Phase A review.
 
 ### 6. Reset & Regenerate `impl` Cleanly in a Fresh Context
@@ -82,7 +82,7 @@ Once the baseline (`spec` + `conformance` + `bodd.toml`) is locked in git:
 3. Regenerate `impl` from scratch in a **fresh session / subagent** using `bodd-implementer` (do not carry over the incident debugging conversation or ad-hoc patch attempts).
 4. Verify the regenerated implementation:
    ```bash
-   cd <project-root> && <boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh
+   cd <project-root> && <boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh --base <approved-phase-a-commit>
    ```
    If `xiryu` models this boundary, also verify conformance (`xiryu conformance` or `xiryu contract check --base-ref <REF> --json`).
 5. Roll out with staged deployment and observe production metrics against the incident's original failure signal.

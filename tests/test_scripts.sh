@@ -42,6 +42,11 @@ git_init_commit() {
   git -C "$dir" -c user.name=Test -c user.email=test@local commit -q -m "fixture baseline"
 }
 
+git_commit_all() {
+  git -C "$1" add -A
+  git -C "$1" -c user.name=Test -c user.email=test@local commit -q -m "$2"
+}
+
 run_capture() {
   local out_file="$1"
   shift
@@ -619,6 +624,7 @@ spec_paths = ["spec/"]
 [gates]
 skip_codegraph = true
 EOF
+git_commit_all "$CUSTOM_WS" "manifest without test command"
 run_capture "$OUT" bash -c "cd '${CUSTOM_WS}' && '${VERIFY}'"
 T23_MISS_RC=$LAST_RC
 T23_MISS_OUT=$(cat "$OUT")
@@ -945,6 +951,7 @@ forbid = [
 codegraph_scope = "slice"
 skip_codegraph = false
 EOF
+  git_commit_all "$SLICE_WS" "unsafe forbid rule"
   run_capture "$OUT" bash -c "cd '${SLICE_WS}' && '${VERIFY}'"
   T34B_RC=$LAST_RC
   T34B_OUT=$(cat "$OUT")
@@ -1049,6 +1056,156 @@ if [ "$T36_OK" -eq 1 ]; then
 else
   fail "T36 CODEGRAPH_SCOPE_MODE" "$T36_DETAIL"
 fi
+
+# ---------------------------------------------------------------------------
+# Gate bypass regressions (T37-T43)
+# ---------------------------------------------------------------------------
+# The fixture lives in a subdirectory of its git repository, like the bundled examples.
+GATE_REPO="${TMP}/gate-repo"
+GATE_WS="${GATE_REPO}/app"
+GATE_LOG="${TMP}/gate-log.txt"
+
+make_gate_ws() {
+  rm -rf "$GATE_REPO"
+  mkdir -p "${GATE_WS}/spec" "${GATE_WS}/src"
+  echo "contract" > "${GATE_WS}/spec/contract.txt"
+  echo "impl" > "${GATE_WS}/src/impl.txt"
+  echo "init" > "${GATE_WS}/src/init.txt"
+  echo "lock" > "${GATE_WS}/deps.lock"
+  echo "other project" > "${GATE_REPO}/other.txt"
+  cat <<'EOF' > "${GATE_WS}/bodd.toml"
+lang = "custom"
+
+[boundary]
+spec_paths = ["spec/"]
+
+[volatile]
+impl_paths = ["src/impl*"]
+
+[commands]
+test = "eval \"${GATE_TEST_HOOK:-true}\""
+
+[gates]
+allow_paths = ["deps.lock"]
+skip_codegraph = true
+EOF
+  git_init_commit "$GATE_REPO"
+  GATE_BASE=$(git -C "$GATE_REPO" rev-parse HEAD)
+  : > "$GATE_LOG"
+  GATE_OK=1
+}
+
+# gate_expect <label> <ok|fail> <expected output> <verify args / env prefix...>
+gate_expect() {
+  local label="$1" want="$2" text="$3" got="fail"
+  shift 3
+  run_capture "$OUT" bash -c "cd '${GATE_WS}' && $*"
+  [ "$LAST_RC" -eq 0 ] && got="ok"
+  if [ "$got" != "$want" ] || ! grep -qF -- "$text" "$OUT"; then
+    GATE_OK=0
+    { echo "[$label] rc=${LAST_RC}, want ${want} with '${text}'"; cat "$OUT"; } >> "$GATE_LOG"
+  fi
+}
+
+gate_report() {
+  if [ "$GATE_OK" -eq 1 ]; then
+    pass "$1"
+  else
+    fail "$1" "$(cat "$GATE_LOG")"
+  fi
+}
+
+# T37: committing a spec edit does not hide it from --base / BODD_BASE
+make_gate_ws
+gate_expect "clean with base" ok "==> PASS: Boundary intact" "'${VERIFY}' --base ${GATE_BASE}"
+gate_expect "clean without base" ok "boundary=uncommitted-only" "'${VERIFY}'"
+echo "weakened" > "${GATE_WS}/spec/contract.txt"
+git_commit_all "$GATE_REPO" "weaken spec"
+gate_expect "committed edit, --base" fail "Spec/boundary files differ from baseline" "'${VERIFY}' --base ${GATE_BASE}"
+gate_expect "committed edit, BODD_BASE" fail "Spec/boundary files differ from baseline" "BODD_BASE=${GATE_BASE} '${VERIFY}'"
+gate_expect "committed edit, no base" ok "already committed are NOT detected" "'${VERIFY}'"
+gate_expect "unknown base" fail "Baseline commit not found" "'${VERIFY}' --base no-such-rev"
+gate_report "T37 --base rejects committed spec edits"
+
+# T38: changes outside [volatile] impl_paths are rejected; impl, allow_paths and sibling projects are not
+make_gate_ws
+echo "new impl" > "${GATE_WS}/src/impl.txt"
+echo "helper" > "${GATE_WS}/src/impl_helper.txt"
+echo "lock2" > "${GATE_WS}/deps.lock"
+echo "sibling" > "${GATE_REPO}/other.txt"
+gate_expect "impl and allow_paths" ok "scope=checked" "'${VERIFY}' --base ${GATE_BASE}"
+echo "disable checks" > "${GATE_WS}/src/init.txt"
+gate_expect "tracked file outside impl" fail "src/init.txt" "'${VERIFY}'"
+git_commit_all "$GATE_REPO" "touch init"
+gate_expect "committed file outside impl" fail "Files outside [volatile] impl_paths differ from baseline" "'${VERIFY}' --base ${GATE_BASE}"
+echo "stray" > "${GATE_WS}/src/stray.txt"
+gate_expect "untracked file outside impl" fail "src/stray.txt" "'${VERIFY}'"
+gate_report "T38 changes outside impl_paths rejected"
+
+# T39: positional arguments add to bodd.toml spec_paths instead of replacing them
+make_gate_ws
+echo "weakened" > "${GATE_WS}/spec/contract.txt"
+gate_expect "language only" fail "Spec/boundary files were modified" "'${VERIFY}' custom"
+gate_expect "unrelated glob" fail "Spec/boundary files were modified" "'${VERIFY}' custom src/init.txt"
+git -C "$GATE_REPO" checkout -q -- app/spec/contract.txt
+echo "edited" > "${GATE_WS}/deps.lock"
+gate_expect "extra glob is still checked" fail "Spec/boundary files were modified" "'${VERIFY}' custom deps.lock"
+gate_report "T39 positional arguments cannot drop manifest spec_paths"
+
+# T40: declared forbid rules that cannot be checked fail instead of passing silently
+make_gate_ws
+FORBID_RULE="a=>b"
+gate_expect "manifest skip" fail "cannot be checked" "CODEGRAPH_FORBID='${FORBID_RULE}' '${VERIFY}'"
+gate_expect "env skip" fail "cannot be checked" "CODEGRAPH_FORBID='${FORBID_RULE}' SKIP_CODEGRAPH=1 '${VERIFY}'"
+gate_expect "explicitly accepted" ok "forbid=unchecked" "CODEGRAPH_FORBID='${FORBID_RULE}' ALLOW_UNCHECKED_FORBID=1 '${VERIFY}'"
+gate_expect "no rules" ok "forbid=none" "'${VERIFY}'"
+if ! PATH=/usr/bin:/bin command -v codegraphen >/dev/null 2>&1; then
+  gate_expect "codegraphen missing" fail "codegraphen CLI not found" "PATH=/usr/bin:/bin CODEGRAPH_FORBID='${FORBID_RULE}' SKIP_CODEGRAPH=0 '${VERIFY}'"
+fi
+gate_report "T40 unchecked forbid rules fail unless explicitly accepted"
+
+# T41: VERIFIED tree= identifies exactly the state that passed, without touching the repository
+make_gate_ws
+echo "new impl" > "${GATE_WS}/src/impl.txt"
+echo "helper" > "${GATE_WS}/src/impl_helper.txt"
+T41_BEFORE=$(git -C "$GATE_REPO" status --porcelain; git -C "$GATE_REPO" count-objects)
+gate_expect "uncommitted impl" ok "==> VERIFIED: tree=" "'${VERIFY}' --base ${GATE_BASE}"
+T41_TREE=$(sed -n 's/^==> VERIFIED: tree=\([0-9a-f]*\) .*/\1/p' "$OUT")
+T41_AFTER=$(git -C "$GATE_REPO" status --porcelain; git -C "$GATE_REPO" count-objects)
+git_commit_all "$GATE_REPO" "accept impl"
+T41_ACCEPTED=$(git -C "$GATE_REPO" rev-parse 'HEAD^{tree}')
+echo "edited after PASS" > "${GATE_WS}/src/impl.txt"
+git_commit_all "$GATE_REPO" "late edit"
+T41_LATE=$(git -C "$GATE_REPO" rev-parse 'HEAD^{tree}')
+if [ "$T41_TREE" != "$T41_ACCEPTED" ] || [ "$T41_TREE" = "$T41_LATE" ] || [ "$T41_BEFORE" != "$T41_AFTER" ]; then
+  GATE_OK=0
+  echo "tree=${T41_TREE} accepted=${T41_ACCEPTED} late=${T41_LATE} before=${T41_BEFORE} after=${T41_AFTER}" >> "$GATE_LOG"
+fi
+gate_report "T41 VERIFIED tree matches the committed result and no later edit"
+
+# T42: the manifest itself is part of the boundary even when spec_paths does not list it
+make_gate_ws
+sed -i.bak 's|"spec/"|"src/init.txt"|' "${GATE_WS}/bodd.toml" && rm -f "${GATE_WS}/bodd.toml.bak"
+gate_expect "edited manifest" fail "Manifest differs from HEAD" "'${VERIFY}'"
+git_commit_all "$GATE_REPO" "weaken manifest"
+gate_expect "committed manifest edit" fail "Manifest differs from baseline" "'${VERIFY}' --base ${GATE_BASE}"
+git -C "$GATE_REPO" reset -q --hard "$GATE_BASE"
+cp "${GATE_WS}/bodd.toml" "${GATE_WS}/mine.toml"
+gate_expect "new manifest" fail "Manifest is not part of HEAD" "'${VERIFY}' --manifest mine.toml"
+rm -f "${GATE_WS}/mine.toml" "${GATE_WS}/bodd.toml"
+gate_expect "deleted manifest" fail "missing from the working tree" "'${VERIFY}' rust"
+gate_report "T42 manifest edits, replacement and deletion rejected"
+
+# T43: edits hidden from git diff, or made while the gate is running, are not reported as intact
+make_gate_ws
+git -C "$GATE_REPO" update-index --assume-unchanged app/spec/contract.txt
+echo "weakened" > "${GATE_WS}/spec/contract.txt"
+gate_expect "assume-unchanged spec edit" fail "Spec/boundary files differ from HEAD" "'${VERIFY}'"
+make_gate_ws
+gate_expect "spec edited by tests" fail "changed while the gate was running" "GATE_TEST_HOOK='echo x > spec/contract.txt' '${VERIFY}'"
+make_gate_ws
+gate_expect "impl edited by tests" ok "this result covers only tree=" "GATE_TEST_HOOK='echo x > src/impl.txt' '${VERIFY}'"
+gate_report "T43 hidden and mid-run edits detected"
 
 echo "----------------------------------------"
 printf 'Summary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"

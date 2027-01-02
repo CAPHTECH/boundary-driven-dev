@@ -22,7 +22,7 @@ You operate strictly in **Phase B (Implementer Mode)** of **Boundary-Driven Deve
 ## Workflow
 1. Read only the target `spec`, `conformance`, and (if present) `bodd.toml`.
 2. Write the target `impl` file(s) from scratch.
-3. Run the verification gate from the project root:
+3. Run the verification gate from the project root, adding `--base <approved-phase-a-commit>` to every form below (without it, committed boundary edits are not detected; if you were not given the commit, say so in the report):
    - With `bodd.toml`: `<boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh`
    - Without `bodd.toml` (presets: `rust`, `ts`, `python`, `go`, `swift`; use `bodd.toml` with `lang = "custom"` + `[commands]` for any other language):
      - Rust: `<boundary-driven-dev-skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"`
@@ -49,4 +49,4 @@ Never classify `ENV_ERROR` as a test failure or pass.
 ## Completion Report (Max 3 Items)
 1. Regenerated file path(s)
 2. Design / algorithm chosen (3 lines max)
-3. Verification gate result (exact command status, passed test count, and `codegraphen` status if run)
+3. Verification gate result (exact command status, passed test count, `codegraphen` status if run, and the final `==> VERIFIED: tree=...` line verbatim)

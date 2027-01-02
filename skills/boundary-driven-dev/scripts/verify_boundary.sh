@@ -4,9 +4,10 @@ set -euo pipefail
 # Phase B (Implementation & Regeneration Mode) verification gate.
 # Run from the target project root directory.
 # Usage:
-#   <skill-dir>/scripts/verify_boundary.sh [--manifest <path>] [rust|ts|python|go|swift|custom] [spec_path_glob...]
+#   <skill-dir>/scripts/verify_boundary.sh [--base <rev>] [--manifest <path>] [rust|ts|python|go|swift|custom] [spec_path_glob...]
 # Examples:
 #   <skill-dir>/scripts/verify_boundary.sh                                        # reads ./bodd.toml
+#   <skill-dir>/scripts/verify_boundary.sh --base <approved-phase-a-commit>       # also rejects committed boundary edits
 #   <skill-dir>/scripts/verify_boundary.sh --manifest path/to/bodd.toml
 #   <skill-dir>/scripts/verify_boundary.sh rust "crates/*-spec/" "crates/*-impl/tests/"
 #   <skill-dir>/scripts/verify_boundary.sh ts "src/**/spec.ts" "src/**/conformance.ts" "src/**/*.impl.test.ts"
@@ -17,7 +18,18 @@ set -euo pipefail
 # In bodd.toml, [commands] lint and [commands] test override preset commands for any language
 # (and are used for lang = "custom").
 #
+# When a manifest is loaded:
+#   - its spec_paths are always checked; positional globs only add to them
+#   - the manifest itself must be unmodified
+#   - if [volatile] impl_paths is declared, every other change under the current directory is rejected
+#     unless it matches [gates] allow_paths (lockfiles, host wiring, ...)
+#
+# On success the last line records what was verified:
+#   ==> VERIFIED: tree=<git tree> head=<commit> base=<commit|none> boundary=... scope=... forbid=...
+# Once that exact state is committed, `git rev-parse <commit>^{tree}` equals tree=<git tree>.
+#
 # Environment variables:
+#   BODD_BASE=<rev>         Same as --base (the flag wins)
 #   SKIP_CODEGRAPH=1|0      Explicitly skip (1) or force (0) Step [4/4] codegraphen gate
 #                           (overrides [gates] skip_codegraph in bodd.toml)
 #   CODEGRAPH_SCOPE=repo|slice
@@ -28,6 +40,9 @@ set -euo pipefail
 #                           (v0.17.0+; overrides [gates] codegraph_scope_mode in bodd.toml; default: intersecting)
 #   CODEGRAPH_FORBID="..."  Verify forbidden call paths given as "from=>target" pairs (newline- or ;-separated)
 #                           (merged with [gates] forbid in bodd.toml when both are set)
+#   ALLOW_UNCHECKED_FORBID=1
+#                           Accept a run that cannot check declared forbid rules (codegraphen skipped or missing).
+#                           Without it such a run fails; with it the VERIFIED line says forbid=unchecked.
 
 toml_scalar() {
   local file="$1" section="$2" key="$3"
@@ -226,6 +241,70 @@ match_glob() {
   return 1
 }
 
+# Convert a manifest/CLI path or glob into git pathspecs (one per line).
+# $2 = "exclude" emits exclusion pathspecs instead.
+to_pathspecs() {
+  local arg="$1" ex=""
+  [ "${2:-}" = "exclude" ] && ex="exclude,"
+  if [[ "$arg" == :\(* ]]; then
+    printf '%s\n' ":(${ex}${arg#:\(}"
+  elif [[ "$arg" == *[\*\?\[]* ]]; then
+    if [[ "$arg" == */ ]]; then
+      printf '%s\n' ":(${ex}glob)${arg}**"
+    else
+      printf '%s\n' ":(${ex}glob)${arg}" ":(${ex}glob)${arg}/**"
+    fi
+  elif [ -n "$ex" ]; then
+    printf '%s\n' ":(exclude)${arg}"
+  else
+    printf '%s\n' "$arg"
+  fi
+}
+
+SNAP_DIR=""
+TMP_TEST_OUT=""
+cleanup() {
+  [ -n "$TMP_TEST_OUT" ] && rm -f "$TMP_TEST_OUT"
+  [ -n "$SNAP_DIR" ] && rm -rf "$SNAP_DIR"
+  return 0
+}
+trap cleanup EXIT
+
+# Run git against the temporary index/object store so snapshots never touch the user's repository.
+snap_git() {
+  GIT_INDEX_FILE="${SNAP_DIR}/index" \
+  GIT_OBJECT_DIRECTORY="${SNAP_DIR}/objects" \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES="${GIT_OBJECTS}${GIT_ALTERNATE_OBJECT_DIRECTORIES:+:${GIT_ALTERNATE_OBJECT_DIRECTORIES}}" \
+    git "$@"
+}
+
+# Print the git tree id of the whole working tree (tracked + untracked, minus ignored files).
+# Starts from HEAD rather than the user's index so assume-unchanged flags cannot hide edits.
+take_snapshot() (
+  cd "$GIT_TOP" || exit 1
+  rm -f "${SNAP_DIR}/index"
+  snap_git read-tree HEAD || exit 1
+  git diff --no-ext-diff --no-renames --name-only --diff-filter=D -z HEAD > "${SNAP_DIR}/deleted" || exit 1
+  git ls-tree -r -z --name-only HEAD > "${SNAP_DIR}/candidates" || exit 1
+  git ls-files -z --cached --others -x .codegraphen --exclude-standard >> "${SNAP_DIR}/candidates" || exit 1
+  while IFS= read -r -d '' ENTRY; do
+    ENTRY="${ENTRY%/}"
+    if [ -f "$ENTRY" ] || [ -L "$ENTRY" ] || [ -e "$ENTRY/.git" ]; then
+      printf '%s\0' "$ENTRY"
+    fi
+  done < "${SNAP_DIR}/candidates" > "${SNAP_DIR}/present"
+  snap_git update-index --force-remove -z --stdin < "${SNAP_DIR}/deleted" || exit 1
+  snap_git update-index --add --replace -z --stdin < "${SNAP_DIR}/present" || exit 1
+  snap_git write-tree
+)
+
+# List paths (relative to the current directory) that differ between two trees/commits.
+changed_paths() {
+  local from="$1" to="$2"
+  shift 2
+  snap_git -c core.quotepath=off diff --no-ext-diff --no-renames --ignore-submodules=none --name-only --relative "$from" "$to" -- "$@"
+}
+
 extract_cycle_paths() {
   if command -v python3 >/dev/null 2>&1; then
     python3 -c '
@@ -293,10 +372,27 @@ for cycle in data:
 
 MANIFEST_PATH=""
 EXPLICIT_MANIFEST=0
+BASE_REV="${BODD_BASE:-}"
 POSITIONAL=()
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --base)
+      if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+        echo "ERROR [ENV_ERROR]: --base requires a commit." >&2
+        exit 1
+      fi
+      BASE_REV="$2"
+      shift 2
+      ;;
+    --base=*)
+      BASE_REV="${1#--base=}"
+      if [ -z "$BASE_REV" ]; then
+        echo "ERROR [ENV_ERROR]: --base requires a commit." >&2
+        exit 1
+      fi
+      shift
+      ;;
     --manifest)
       if [ "$#" -lt 2 ]; then
         echo "ERROR [ENV_ERROR]: --manifest requires a file path." >&2
@@ -342,18 +438,18 @@ if [ "${#POSITIONAL[@]}" -gt 0 ]; then
   if [ "${#POSITIONAL[@]}" -gt 1 ]; then
     SPEC_ARGS=("${POSITIONAL[@]:1}")
   fi
-elif [ -n "$MANIFEST_PATH" ]; then
-  LANG_MODE=$(toml_scalar "$MANIFEST_PATH" "" "lang")
+fi
+if [ -n "$MANIFEST_PATH" ]; then
   if [ -z "$LANG_MODE" ]; then
-    LANG_MODE="rust"
+    LANG_MODE=$(toml_scalar "$MANIFEST_PATH" "" "lang")
   fi
+  LANG_MODE="${LANG_MODE:-rust}"
   while IFS= read -r SPEC_ITEM; do
     [ -n "$SPEC_ITEM" ] && SPEC_ARGS+=("$SPEC_ITEM")
   done < <(toml_array "$MANIFEST_PATH" "boundary" "spec_paths")
   echo "==> Loaded manifest: $MANIFEST_PATH (lang=$LANG_MODE, spec_paths=${#SPEC_ARGS[@]})"
-else
-  LANG_MODE="rust"
 fi
+LANG_MODE="${LANG_MODE:-rust}"
 
 EFFECTIVE_SKIP_CODEGRAPH="${SKIP_CODEGRAPH:-}"
 if [ -z "${SKIP_CODEGRAPH+x}" ] && [ -n "$MANIFEST_PATH" ]; then
@@ -421,6 +517,7 @@ fi
 
 MANIFEST_SCOPE_PATHS=()
 MANIFEST_IMPL_PATHS=()
+MANIFEST_ALLOW_PATHS=()
 if [ -n "$MANIFEST_PATH" ]; then
   while IFS= read -r SCOPE_ITEM; do
     [ -n "$SCOPE_ITEM" ] && MANIFEST_SCOPE_PATHS+=("$SCOPE_ITEM")
@@ -428,29 +525,42 @@ if [ -n "$MANIFEST_PATH" ]; then
   while IFS= read -r IMPL_ITEM; do
     [ -n "$IMPL_ITEM" ] && MANIFEST_IMPL_PATHS+=("$IMPL_ITEM")
   done < <(toml_array "$MANIFEST_PATH" "volatile" "impl_paths")
+  while IFS= read -r ALLOW_ITEM; do
+    [ -n "$ALLOW_ITEM" ] && MANIFEST_ALLOW_PATHS+=("$ALLOW_ITEM")
+  done < <(toml_array "$MANIFEST_PATH" "gates" "allow_paths")
+fi
+
+FORBID_STATUS="none"
+if [ -n "$(printf '%s' "$EFFECTIVE_FORBID" | tr -d '; \t\r\n')" ]; then
+  FORBID_STATUS="checked"
+  FORBID_BLOCKER=""
+  if [ "$EFFECTIVE_SKIP_CODEGRAPH" = "1" ]; then
+    FORBID_BLOCKER="codegraphen is skipped (SKIP_CODEGRAPH=1 or [gates] skip_codegraph = true)"
+  elif ! command -v codegraphen >/dev/null 2>&1; then
+    FORBID_BLOCKER="codegraphen CLI not found in PATH"
+  fi
+  if [ -n "$FORBID_BLOCKER" ]; then
+    if [ "${ALLOW_UNCHECKED_FORBID:-0}" != "1" ]; then
+      echo "ERROR [ENV_ERROR]: Forbidden-call rules are declared but cannot be checked: ${FORBID_BLOCKER}." >&2
+      echo "       Install/enable codegraphen, or set ALLOW_UNCHECKED_FORBID=1 to accept an unchecked run." >&2
+      exit 1
+    fi
+    FORBID_STATUS="unchecked"
+  fi
 fi
 
 echo "==> [1/4] Checking boundary integrity (spec files must be unmodified)..."
+PATHSPECS=()
 if [ "${#SPEC_ARGS[@]}" -gt 0 ]; then
   if ! command -v git >/dev/null 2>&1 || ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "ERROR [ENV_ERROR]: Not a git repository or git unavailable. Cannot verify boundary integrity." >&2
     exit 1
   fi
 
-  PATHSPECS=()
   for arg in "${SPEC_ARGS[@]}"; do
-    if [[ "$arg" == :\(* ]]; then
-      PATHSPECS+=("$arg")
-    elif [[ "$arg" == *[\*\?\[]* ]]; then
-      if [[ "$arg" == */ ]]; then
-        PATHSPECS+=(":(glob)${arg}**")
-      else
-        PATHSPECS+=(":(glob)${arg}")
-        PATHSPECS+=(":(glob)${arg}/**")
-      fi
-    else
-      PATHSPECS+=("$arg")
-    fi
+    while IFS= read -r SPEC_ITEM; do
+      PATHSPECS+=("$SPEC_ITEM")
+    done < <(to_pathspecs "$arg")
   done
 
   TRACKED=$(git ls-files -- "${PATHSPECS[@]}")
@@ -496,6 +606,99 @@ else
   echo "WARN: No spec path glob provided. Skipping git diff boundary check."
 fi
 
+# The checks above only see uncommitted edits. The checks below compare a snapshot of the whole
+# working tree with the approved baseline (--base) or, when none is given, with HEAD.
+TREE_ID=""
+HEAD_ID="none"
+BASE_ID="none"
+BOUNDARY_STATUS="skipped"
+SCOPE_STATUS="skipped"
+if command -v git >/dev/null 2>&1 && git rev-parse --verify --quiet 'HEAD^{commit}' >/dev/null 2>&1; then
+  HEAD_ID=$(git rev-parse --verify 'HEAD^{commit}')
+  GIT_TOP=$(git rev-parse --show-toplevel)
+  GIT_OBJECTS=$(cd "$(git rev-parse --git-path objects)" && pwd -P)
+  SNAP_DIR=$(mktemp -d)
+  mkdir "${SNAP_DIR}/objects"
+
+  REF_ID="$HEAD_ID"
+  REF_LABEL="HEAD"
+  if [ -n "$BASE_REV" ]; then
+    if [[ "$BASE_REV" == -* ]] || ! BASE_ID=$(git rev-parse --verify --quiet "${BASE_REV}^{commit}"); then
+      echo "ERROR [ENV_ERROR]: Baseline commit not found: ${BASE_REV} (shallow clone? fetch it first)." >&2
+      exit 1
+    fi
+    if [ "${#SPEC_ARGS[@]}" -eq 0 ]; then
+      echo "ERROR [ENV_ERROR]: --base needs spec paths to compare ([boundary] spec_paths or positional globs)." >&2
+      exit 1
+    fi
+    REF_ID="$BASE_ID"
+    REF_LABEL="baseline ${BASE_ID}"
+  fi
+
+  if ! TREE_ID=$(take_snapshot 2>"${SNAP_DIR}/err"); then
+    echo "ERROR [ENV_ERROR]: Could not snapshot the working tree:" >&2
+    cat "${SNAP_DIR}/err" >&2
+    exit 1
+  fi
+
+  if [ "${#SPEC_ARGS[@]}" -gt 0 ]; then
+    CHANGED=$(changed_paths "$REF_ID" "$TREE_ID" "${PATHSPECS[@]}")
+    if [ -n "$CHANGED" ]; then
+      echo "ERROR [BOUNDARY_VIOLATION]: Spec/boundary files differ from ${REF_LABEL}:" >&2
+      printf '%s\n' "$CHANGED" >&2
+      exit 1
+    fi
+    if [ "$BASE_ID" = "none" ]; then
+      BOUNDARY_STATUS="uncommitted-only"
+      echo "    WARN: No --base given. Boundary edits that are already committed are NOT detected."
+    else
+      BOUNDARY_STATUS="base"
+    fi
+  fi
+
+  if [ -n "$MANIFEST_PATH" ]; then
+    MANIFEST_REAL="$(cd "$(dirname "$MANIFEST_PATH")" && pwd -P)/$(basename "$MANIFEST_PATH")"
+    if [[ "$MANIFEST_REAL" != "${GIT_TOP}/"* ]]; then
+      echo "    WARN: Manifest is outside this git repository; its integrity is not checked."
+    else
+      MANIFEST_REL="${MANIFEST_REAL#"${GIT_TOP}/"}"
+      if ! git cat-file -e "${REF_ID}:${MANIFEST_REL}" 2>/dev/null; then
+        echo "ERROR [BOUNDARY_VIOLATION]: Manifest is not part of ${REF_LABEL}: ${MANIFEST_PATH} (commit it with the Phase A baseline)." >&2
+        exit 1
+      fi
+      if [ "$(git rev-parse "${REF_ID}:${MANIFEST_REL}")" != "$(snap_git rev-parse --verify --quiet "${TREE_ID}:${MANIFEST_REL}")" ]; then
+        echo "ERROR [BOUNDARY_VIOLATION]: Manifest differs from ${REF_LABEL}: ${MANIFEST_PATH}" >&2
+        exit 1
+      fi
+    fi
+  elif git cat-file -e "${REF_ID}:./bodd.toml" 2>/dev/null; then
+    echo "ERROR [BOUNDARY_VIOLATION]: bodd.toml exists in ${REF_LABEL} but is missing from the working tree." >&2
+    exit 1
+  fi
+
+  if [ "${#MANIFEST_IMPL_PATHS[@]}" -gt 0 ]; then
+    SCOPE_SPECS=(".")
+    for arg in "${MANIFEST_IMPL_PATHS[@]}" ${MANIFEST_ALLOW_PATHS[@]+"${MANIFEST_ALLOW_PATHS[@]}"}; do
+      while IFS= read -r SPEC_ITEM; do
+        SCOPE_SPECS+=("$SPEC_ITEM")
+      done < <(to_pathspecs "$arg" exclude)
+    done
+    CHANGED=$(changed_paths "$REF_ID" "$TREE_ID" "${SCOPE_SPECS[@]}")
+    if [ -n "$CHANGED" ]; then
+      echo "ERROR [BOUNDARY_VIOLATION]: Files outside [volatile] impl_paths differ from ${REF_LABEL}:" >&2
+      printf '%s\n' "$CHANGED" >&2
+      echo "       Revert them, or have Phase A add generated files to .gitignore or [gates] allow_paths." >&2
+      exit 1
+    fi
+    SCOPE_STATUS="checked"
+  elif [ -n "$MANIFEST_PATH" ]; then
+    echo "    WARN: No [volatile] impl_paths in manifest. Changes outside impl are NOT detected."
+  fi
+elif [ -n "$BASE_REV" ]; then
+  echo "ERROR [ENV_ERROR]: --base requires a git repository with at least one commit." >&2
+  exit 1
+fi
+
 MANIFEST_LINT_CMD=""
 MANIFEST_TEST_CMD=""
 if [ -n "$MANIFEST_PATH" ]; then
@@ -526,7 +729,6 @@ case "$LANG_MODE" in
       fi
       echo "==> [3/4] Running conformance & unit tests..."
       TMP_TEST_OUT=$(mktemp)
-      trap 'rm -f "$TMP_TEST_OUT"' EXIT
       set +e
       cargo test --workspace 2>&1 | tee "$TMP_TEST_OUT"
       TEST_RC="${PIPESTATUS[0]}"
@@ -640,7 +842,6 @@ case "$LANG_MODE" in
       fi
       echo "==> [3/4] Running Go conformance & unit tests..."
       TMP_TEST_OUT=$(mktemp)
-      trap 'rm -f "$TMP_TEST_OUT"' EXIT
       set +e
       go test -v ./... 2>&1 | tee "$TMP_TEST_OUT"
       TEST_RC="${PIPESTATUS[0]}"
@@ -678,7 +879,6 @@ case "$LANG_MODE" in
       fi
       echo "==> [3/4] Running Swift conformance & unit tests..."
       TMP_TEST_OUT=$(mktemp)
-      trap 'rm -f "$TMP_TEST_OUT"' EXIT
       set +e
       swift test 2>&1 | tee "$TMP_TEST_OUT"
       TEST_RC="${PIPESTATUS[0]}"
@@ -907,4 +1107,29 @@ else
   fi
 fi
 
-echo "==> PASS: Boundary intact and all conformance tests succeeded."
+if [ -n "$TREE_ID" ]; then
+  if ! END_TREE_ID=$(take_snapshot 2>"${SNAP_DIR}/err"); then
+    echo "ERROR [ENV_ERROR]: Could not snapshot the working tree after the run:" >&2
+    cat "${SNAP_DIR}/err" >&2
+    exit 1
+  fi
+  if [ "$END_TREE_ID" != "$TREE_ID" ]; then
+    if [ "${#SPEC_ARGS[@]}" -gt 0 ]; then
+      CHANGED=$(changed_paths "$TREE_ID" "$END_TREE_ID" "${PATHSPECS[@]}")
+      if [ -n "$CHANGED" ]; then
+        echo "ERROR [BOUNDARY_VIOLATION]: Spec/boundary files changed while the gate was running:" >&2
+        printf '%s\n' "$CHANGED" >&2
+        exit 1
+      fi
+    fi
+    echo "WARN: Files changed while the gate was running; this result covers only tree=${TREE_ID}:"
+    (cd "$GIT_TOP" && changed_paths "$TREE_ID" "$END_TREE_ID" | sed 's/^/    /')
+  fi
+fi
+
+case "$BOUNDARY_STATUS" in
+  base) echo "==> PASS: Boundary intact and all conformance tests succeeded." ;;
+  uncommitted-only) echo "==> PASS: No uncommitted boundary edits and all conformance tests succeeded." ;;
+  *) echo "==> PASS: All conformance tests succeeded (boundary NOT checked)." ;;
+esac
+echo "==> VERIFIED: tree=${TREE_ID:-unavailable} head=${HEAD_ID} base=${BASE_ID} boundary=${BOUNDARY_STATUS} scope=${SCOPE_STATUS} forbid=${FORBID_STATUS}"
